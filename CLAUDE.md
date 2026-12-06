@@ -1,0 +1,12 @@
+# tokenflame
+Flame graph of where an AI coding agent's tokens went (Claude Code, Codex CLI). Public open-source repo.
+
+- Commands: `npm test` (node --test), `node bin/tokenflame.js --demo --no-open --out /tmp/tf.html`.
+- Contract between modules: `docs/DATA-MODEL.md`. Read it before touching parsers, engine or report. Change the contract only together with every module that uses it.
+- Layout: `src/parsers/` (transcripts -> Thread[]), `src/engine.js` (attribution), `src/trees.js`, `src/insights.js`, `src/reportdata.js`, `src/report.js` + `src/report/` (single-file HTML), `src/cli.js`, `scripts/` (dev only), `demo/` (synthetic data).
+- Hard rules:
+  - Zero runtime dependencies. Plain ESM JavaScript, Node >= 20, no build step.
+  - Nothing from a real transcript may enter the repo: no real paths, prompts, usernames, hostnames. Fixtures and demo data are synthetic (fictional project "acme-shop", user "dev").
+  - The tool never sends data anywhere. No network calls at runtime. The HTML report loads nothing external (no CDN, no web fonts).
+  - Every number shown to the user is either measured (from usage fields) or labeled as an estimate.
+  - English for code, comments, docs and UI text. No emoji.

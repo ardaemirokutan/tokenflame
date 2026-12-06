@@ -1,0 +1,7 @@
+node_modules/
+*.log
+.DS_Store
+/tokenflame-report*.html
+/out/
+/tmp/
+.env
