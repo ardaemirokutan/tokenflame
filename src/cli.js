@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
-import { tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -17,7 +17,7 @@ Options
   --all               Analyse everything on disk
   --project <text>    Only projects whose path contains <text>
   --agent <name>      claude, codex or all (default: all)
-  --out <file>        Where to write the HTML report (default: a file in the temp directory)
+  --out <file>        Where to write the HTML report (default: ~/.cache/tokenflame/report.html)
   --no-open           Do not open the report in the browser
   --json              Print the report data as JSON instead of writing HTML
   --redact            Replace file paths, commands and prompt text with placeholders
@@ -65,6 +65,13 @@ export function parseWhen(text, now = Date.now()) {
   const t = Date.parse(text);
   if (Number.isFinite(t)) return t;
   throw new Error(`Cannot read "${text}" as a time. Use 7d, 24h, 2w or a date like 2026-12-01.`);
+}
+
+// The report holds file paths and prompt snippets, so the default location is private to the
+// user (not the shared temp directory) and the file is created readable by the owner only.
+export function defaultReportPath(env = process.env, platform = process.platform) {
+  const base = env.XDG_CACHE_HOME || (platform === 'win32' && env.LOCALAPPDATA) || join(homedir(), '.cache');
+  return join(base, 'tokenflame', 'report.html');
 }
 
 function openInBrowser(file) {
@@ -165,7 +172,9 @@ export async function main(argv, io = { out: process.stdout, err: process.stderr
     priceNote:
       'Dollar figures are API-equivalent: tokens priced at public API list prices. On a subscription you do not pay this amount, but it tracks how fast you use up your limit.',
   });
-  data.warnings = [...new Set([...(data.warnings ?? []), ...warnings])];
+  const notes = [...new Set([...(data.warnings ?? []), ...warnings])];
+  // Parser notes can quote file paths, so a redacted report only says how many there were.
+  data.warnings = opts.redact && notes.length ? [`${notes.length} note${notes.length > 1 ? 's' : ''} hidden by --redact`] : notes;
 
   if (opts.json) {
     io.out.write(JSON.stringify(data) + '\n');
@@ -173,9 +182,9 @@ export async function main(argv, io = { out: process.stdout, err: process.stderr
   }
 
   const { renderReport } = await import('./report.js');
-  const file = resolve(opts.out ?? join(tmpdir(), 'tokenflame', 'report.html'));
-  await mkdir(dirname(file), { recursive: true });
-  await writeFile(file, renderReport(data));
+  const file = resolve(opts.out ?? defaultReportPath());
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+  await writeFile(file, renderReport(data), { mode: 0o600 });
 
   const { renderSummary } = await import('./term.js');
   const color = Boolean(io.out.isTTY) && !process.env.NO_COLOR;

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseArgs, parseWhen } from '../src/cli.js';
+import { parseArgs, parseWhen, defaultReportPath } from '../src/cli.js';
 import { redactThreads } from '../src/redact.js';
 import { renderSummary, fmtMoney, fmtTokens, fmtPct } from '../src/term.js';
 
@@ -91,4 +91,11 @@ test('renderSummary shows the headline, top categories and fixes without colour 
   assert.match(out, /1\.\s+\$9\.80\s+8 cold-cache resumes/);
   assert.ok(!out.includes('Informational'));
   assert.ok(!out.includes('hook'), 'zero-cost categories are hidden');
+});
+
+test('default report path is private to the user, never the shared temp directory', () => {
+  assert.equal(defaultReportPath({ XDG_CACHE_HOME: '/x/cache' }, 'linux'), '/x/cache/tokenflame/report.html');
+  const p = defaultReportPath({}, 'linux');
+  assert.match(p, /\.cache[\\/]tokenflame[\\/]report\.html$/);
+  assert.ok(!p.startsWith('/tmp'));
 });
