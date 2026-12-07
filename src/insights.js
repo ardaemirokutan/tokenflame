@@ -155,10 +155,13 @@ export function buildInsights(analysis, trees = buildTrees(analysis)) {
     );
   }
 
-  // Stale context: carry paid long after the content was added.
+  // Stale context: carry paid long after the content was added. The system prompt and the
+  // instruction files are left out: a clear or a compaction loads them again, so nothing is saved.
   const staleAfter = analysis.staleAfter ?? 100;
   const staleByCat = new Map();
-  for (const it of items) if (it.staleCost > 0 && it.cat !== 'baseline') staleByCat.set(it.cat, (staleByCat.get(it.cat) ?? 0) + it.staleCost);
+  for (const it of items) {
+    if (it.staleCost > 0 && it.cat !== 'baseline' && it.cat !== 'memory') staleByCat.set(it.cat, (staleByCat.get(it.cat) ?? 0) + it.staleCost);
+  }
   const staleAll = sum([...staleByCat.values()], (v) => v);
   if (staleAll > 0) {
     const claimed = (big?.staleSavings ?? 0) + sum(analysis.dupes, (g) => g.staleCost ?? 0);
@@ -169,7 +172,8 @@ export function buildInsights(analysis, trees = buildTrees(analysis)) {
       'stale-context',
       savings,
       `Context older than ${staleAfter} requests cost ${usd(savings)} to keep re-sending`,
-      `${usd(staleAll)} of cache-read cost went to content that had been in the conversation for more than ${staleAfter} requests` +
+      `An estimated ${usd(staleAll)} of cache-read cost went to content that had been in the conversation for more than ${staleAfter} requests ` +
+        `(system prompt, tool definitions and instruction files not counted: a clear loads them again)` +
         (claimed > 0 ? `; ${usd(claimed)} of that is already counted under duplicates and oversized results. ` : '. ') +
         `Estimate: had that old context been cleared or compacted at a task boundary, ${usd(savings)} would have been saved.`,
       'Run /clear between unrelated tasks and /compact with a focus instruction at milestones, so finished work stops riding along.',
@@ -188,16 +192,18 @@ export function buildInsights(analysis, trees = buildTrees(analysis)) {
     const cost = costOf(baseline);
     const mains = threads.filter((t) => !t.isSubagent).map((t) => t.baselineTokens);
     const sizes = mains.length ? mains : threads.map((t) => t.baselineTokens);
+    // A window or a log can hold subagent runs only (a Codex review logs no usage in its parent).
+    const who = mains.length ? 'main session' : 'subagent run';
     const memory = costOf(items.filter((it) => it.cat === 'memory'));
     push(
       'baseline',
       0,
-      `System prompt and tool definitions: ${tok(median(sizes))} tokens per session, ${usd(cost)} in total (${pct(cost / total)} of spend)`,
-      `Before any work starts, a typical main session already holds ${tok(median(sizes))} tokens of system prompt and tool definitions, and they are re-sent with every request. ` +
+      `System prompt and tool definitions: ${tok(median(sizes))} tokens per ${mains.length ? 'session' : who}, ${usd(cost)} in total (${pct(cost / total)} of spend)`,
+      `Before any work starts, a typical ${who} already holds ${tok(median(sizes))} tokens of system prompt and tool definitions, and they are re-sent with every request. ` +
         `Their size is an estimate (the part of the first request no logged item explains). No saving is claimed because the logs do not show which tools went unused.`,
       'Disable MCP servers and plugins you are not using and keep instruction files short; every token here is paid again on every request.',
       [
-        { label: 'Median baseline (main sessions)', value: tok(median(sizes)) + ' tokens' },
+        { label: `Median baseline (${who}s)`, value: tok(median(sizes)) + ' tokens' },
         { label: 'Largest baseline', value: tok(Math.max(...sizes)) + ' tokens' },
         { label: 'Lifetime cost', value: usd(cost) },
         { label: 'Share of spend', value: pct(cost / total) },

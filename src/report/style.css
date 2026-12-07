@@ -37,6 +37,7 @@
   --text-dim: #bcaea2;
   --text-faint: #9a8b7e;
   --accent: #f59a23;
+  --accent-ink: #f59a23;
   --on-accent: #1b1208;
   --focus: #ffd595;
   --hot: #fff4dc;
@@ -102,6 +103,7 @@
   --text-dim: #564c45;
   --text-faint: #6d625a;
   --accent: #f59a23;
+  --accent-ink: #c26a00;
   --focus: #8a4300;
   --hot: #1c1410;
   --tip-shadow: 0 10px 28px rgb(60 40 20 / 0.18);
@@ -251,7 +253,7 @@ code { font-family: var(--font-code); font-size: 0.92em; }
 }
 .tab:first-child { padding-left: 0; }
 .tab:hover { color: var(--text); }
-.tab[aria-pressed="true"] { color: var(--text); border-bottom-color: var(--accent); }
+.tab[aria-pressed="true"] { color: var(--text); border-bottom-color: var(--accent-ink); }
 .tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-left: auto; padding-bottom: 6px; }
 .seg { display: inline-flex; align-items: center; border: 1px solid var(--line-strong); border-radius: var(--radius); }
 .seg-label { padding: 0 4px 0 12px; color: var(--text-faint); font-size: var(--fs-1); }
@@ -431,7 +433,8 @@ code { font-family: var(--font-code); font-size: 0.92em; }
 .line-legend .ll-dash { border-top-style: dashed; }
 
 /* Tables */
-.table-scroll { margin-top: var(--s3); overflow-x: auto; }
+/* position: the scroll box must also clip the screen-reader-only text inside a table. */
+.table-scroll { position: relative; margin-top: var(--s3); overflow-x: auto; }
 .data { width: 100%; border-collapse: collapse; font-size: var(--fs-1); }
 .data th { padding: 6px 12px; border-bottom: 1px solid var(--line-strong); color: var(--text-dim); font-weight: 600; text-align: left; white-space: nowrap; }
 .data td { padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
@@ -446,8 +449,12 @@ code { font-family: var(--font-code); font-size: 0.92em; }
 .sort:hover { color: var(--text); }
 .sort::after { content: "\2195"; margin-left: 5px; color: var(--text-faint); }
 th[aria-sort="descending"] .sort, th[aria-sort="ascending"] .sort { color: var(--text); }
-th[aria-sort="descending"] .sort::after { content: "\2193"; color: var(--accent); }
-th[aria-sort="ascending"] .sort::after { content: "\2191"; color: var(--accent); }
+th[aria-sort="descending"] .sort::after { content: "\2193"; color: var(--accent-ink); }
+th[aria-sort="ascending"] .sort::after { content: "\2191"; color: var(--accent-ink); }
+/* Without a floor the two wrapping columns are squeezed to a word per line on a narrow screen;
+   with it the table scrolls sideways instead. */
+#sessions .path { min-width: 150px; }
+#sessions td:last-child { min-width: 170px; }
 #sessions-more { margin-top: var(--s3); }
 .link-btn { padding: 2px 6px; border: 1px solid var(--line-strong); border-radius: 4px; background: none; color: var(--text-dim); font-size: var(--fs-0); white-space: nowrap; }
 .link-btn:hover { color: var(--text); background: var(--surface-2); }
@@ -456,7 +463,11 @@ th[aria-sort="ascending"] .sort::after { content: "\2191"; color: var(--accent);
 
 /* Narrower screens: the panel moves under the chart, controls grow to touch size */
 @media (max-width: 1080px) {
-  .flame-body { grid-template-columns: minmax(0, 1fr); }
+  /* One column. The selection panel comes right under the chart, before the help text and legend. */
+  .flame-body { display: flex; flex-direction: column; align-items: stretch; gap: 0; }
+  .chart-col { display: contents; }
+  .panel { order: 1; margin-top: var(--s3); }
+  .chart-help, .legend-wrap, .top-items { order: 2; }
   .trends { grid-template-columns: minmax(0, 1fr); }
   .insight { grid-template-columns: 40px minmax(0, 1fr) 200px; }
   .evidence { grid-column: 2; grid-row: 2; margin-top: 0; }
@@ -469,13 +480,19 @@ th[aria-sort="ascending"] .sort::after { content: "\2191"; color: var(--accent);
   .fig-main { grid-column: 1 / -1; }
   .kinds-legend { gap: 2px var(--s4); }
   .kinds-legend .what { display: none; }
-  .tabs { flex-wrap: nowrap; gap: 0 var(--s4); max-width: 100%; overflow-x: auto; }
-  .tab { flex: none; padding-left: 0; padding-right: 0; font-size: var(--fs-2); }
+  .tabs { flex-wrap: nowrap; gap: 0 var(--s4); width: 100%; }
+  .tab { flex: 1 1 0; min-width: 0; padding-left: 0; padding-right: 0; font-size: var(--fs-2); line-height: 1.25; text-align: left; }
+  .seg button { min-height: var(--hit); }
   .tools { margin-left: 0; width: 100%; }
   .search { flex: 1 1 90px; min-width: 0; }
   .search input { width: 100%; }
   .crumb-row { flex-direction: column; align-items: flex-start; gap: 0; }
-  .crumbs button, .lg, .sort, .link-btn { min-height: var(--hit); }
+  .crumbs button, .lg, .sort, .link-btn { min-width: var(--hit); min-height: var(--hit); }
+  .crumbs button { text-align: left; }
+  /* The top-items table fits the screen, so its Show buttons need no sideways scroll. The sessions
+     table cannot fit: a narrower first column lets the third peek in, which shows it scrolls. */
+  #top-table .item { min-width: 0; }
+  #sessions .path { min-width: 110px; }
   .legend-wrap summary { display: flex; }
   .top-items summary, .legend-wrap summary, .warnings summary { min-height: var(--hit); }
   .warnings summary { display: flex; align-items: center; }

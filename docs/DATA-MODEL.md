@@ -201,6 +201,7 @@ export function analyze(threads, opts) // -> Analysis
  * @property {ItemAgg[]} items        Per thread, merged by (cat, tool, target).
  * @property {Occurrence[]} heavy     Single context entries with the highest lifetime cost (max 200).
  * @property {DupeGroup[]} dupes      Identical content (same sig) present 2+ times in one thread.
+ *                                    Groups whose largest copy is under 500 tokens are left out.
  * @property {RebuildEvent[]} rebuilds
  * @property {DayStat[]} days
  * @property {LimitPoint[]} limits    Rate-limit snapshots in time order (may be empty).
@@ -265,6 +266,7 @@ export function analyze(threads, opts) // -> Analysis
  * @property {number} cost       Lifetime cost (all kinds).
  * @property {Kinds} costByKind
  * @property {number} staleCost  Part of `carry` paid more than `staleAfter` requests after the entry was added.
+ *                               Always 0 for baseline and memory entries: clearing the context loads them again.
  */
 
 /**

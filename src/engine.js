@@ -27,6 +27,7 @@ const CAT_ID = CATS.map((c) => c[0]);
 const CAT_INDEX = Object.fromEntries(CAT_ID.map((id, i) => [id, i]));
 const NCAT = CATS.length;
 const C_BASELINE = CAT_INDEX.baseline;
+const C_MEMORY = CAT_INDEX.memory;
 const C_OTHER = CAT_INDEX.other;
 const C_COMPACT = CAT_INDEX.compact;
 const C_UNLOGGED = CAT_INDEX.unlogged;
@@ -35,6 +36,9 @@ const C_TEXT = CAT_INDEX.text;
 const C_CALL = CAT_INDEX.call;
 
 const HEAVY_MIN_TOKENS = 2000;
+// Repeats of small content (a 20-token "file updated" confirmation) are noise, not a finding:
+// a duplicate group is reported only when at least one copy is this large.
+const DUPE_MIN_TOKENS = 500;
 const HEAVY_KEEP = 200;
 // Oversized tool results: one entry above OVERSIZED_TOKENS that could have been trimmed to TRIM_TO.
 const OVERSIZED_TOKENS = 10_000;
@@ -73,7 +77,10 @@ function addKinds(into, fresh, carry, rebuild, output) {
  * Beyond docs/DATA-MODEL.md section 5 the result carries a few additive fields:
  * - TurnStat.kindsByCat / tokensByCat: the session tree needs kinds and tokens per category.
  * - DupeGroup.staleCost / rebuildCost: the parts of wastedCost that other insights also see.
- *   DupeGroup.tokens is the summed size of all copies.
+ *   DupeGroup.tokens is the summed size of all copies, DupeGroup.maxTokens the largest copy.
+ *   Groups whose largest copy is under 500 tokens are not reported.
+ * - staleCost (ItemAgg, DupeGroup) and oversized.staleSavings count only context a /clear or
+ *   /compact removes: baseline and memory entries are always 0, they are loaded again right after.
  * - Analysis.staleAfter: the threshold that was used.
  * - Analysis.oversized: exact totals over every tool result above 10000 tokens that is not a
  *   duplicate copy, with the saving had it been trimmed to 2000 tokens. `heavy` cannot serve for
@@ -205,11 +212,12 @@ export function analyze(threads, opts = {}) {
         else {
           if (first.group < 0) {
             first.group = groups.length;
-            groups.push({ cat: CAT_ID[cat], tool, target, copies: 1, tokens: first.tokens, wastedCost: 0, staleCost: 0, rebuildCost: 0 });
+            groups.push({ cat: CAT_ID[cat], tool, target, copies: 1, tokens: first.tokens, maxTokens: first.tokens, wastedCost: 0, staleCost: 0, rebuildCost: 0 });
           }
           dupe = first.group;
           groups[dupe].copies++;
           groups[dupe].tokens += size;
+          if (size > groups[dupe].maxTokens) groups[dupe].maxTokens = size;
         }
       }
       if (counted) turnTok[cat] += size;
@@ -593,7 +601,7 @@ export function analyze(threads, opts = {}) {
         };
         analysis.items.push(item);
       }
-      const stale = eCat[e] === C_BASELINE ? 0 : eStale[e];
+      const stale = eCat[e] === C_BASELINE || eCat[e] === C_MEMORY ? 0 : eStale[e];
       item.n += eCount[e];
       item.tokens += eTok[e];
       item.cost += cost;
@@ -637,7 +645,7 @@ export function analyze(threads, opts = {}) {
         }
       }
     }
-    for (const g of groups) if (g.wastedCost > 0) analysis.dupes.push({ project, sessionId, threadId, ...g });
+    for (const g of groups) if (g.wastedCost > 0 && g.maxTokens >= DUPE_MIN_TOKENS) analysis.dupes.push({ project, sessionId, threadId, ...g });
     if (analysis.heavy.length > HEAVY_KEEP * 10) keepHeaviest(analysis.heavy);
 
     stat.avgContext = contextSum / stat.requests;

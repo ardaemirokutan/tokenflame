@@ -8,7 +8,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const BASE = Date.UTC(2026, 10, 30); // 2026-11-30T00:00Z
 const DAY = 86_400_000;
 const PROJECT = '/home/dev/acme-api';
-const MODEL = 'gpt-6.2-codex';
+// The newest Codex model with a published price in src/pricing.js, so the demo runs without a pricing note.
+const MODEL = 'gpt-5.3-codex';
 // The system prompt and tool definitions are not spelled out in the files; their size only
 // shows up in the token counts, which is how the report measures the baseline.
 const BASELINE_TOKENS = 11_400;

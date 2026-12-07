@@ -77,16 +77,18 @@ saved:
   tokenflame  demo data · claude + codex
 
   $51.87 API-equivalent   230.0M tokens   3,078 requests   15 sessions
-  69% of spend was context carried from earlier turns · cache hit rate 99% · about 35% looks avoidable (estimate)
+  69% of spend was context carried over from earlier requests (estimate) · cache hit rate 99% · about 29% looks avoidable (estimate)
 
   Where it went
   ███████░░░░░░░░░░░░░░░░░░░  27%      $13.92  System prompt & tool definitions
   █████░░░░░░░░░░░░░░░░░░░░░  18%       $9.28  File reads & edits
   ███░░░░░░░░░░░░░░░░░░░░░░░  13%       $6.70  Instructions & memory
   ███░░░░░░░░░░░░░░░░░░░░░░░  12%       $6.09  Model thinking
+  ███░░░░░░░░░░░░░░░░░░░░░░░  10%       $5.45  Tool calls written by the model
+  ██░░░░░░░░░░░░░░░░░░░░░░░░   9%       $4.65  Shell output
 
   What to fix (estimated savings)
-  1.    $9.89  Context older than 100 requests cost $9.89 to keep re-sending
+  1.    $7.44  Context older than 100 requests cost $7.44 to keep re-sending
   2.    $3.53  11 cold-cache resumes re-wrote 942k tokens ($3.53)
   3.    $3.39  3 tool results over 10.0k tokens cost $4.13 ($3.39 avoidable)
 ```

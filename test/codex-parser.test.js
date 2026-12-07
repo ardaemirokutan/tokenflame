@@ -173,7 +173,7 @@ test('demo: the generator is deterministic, matches the files on disk and parses
     assert.ok(th.requests.length >= 40 && th.requests.length <= 150);
     assert.equal(th.requests.length, want.requests);
     assert.equal(th.requests.at(-1).turn + 1, want.turns);
-    assert.ok(th.requests.every((r) => r.model === 'gpt-6.2-codex' && r.outputs.length > 0));
+    assert.ok(th.requests.every((r) => r.model === 'gpt-5.3-codex' && r.outputs.length > 0));
     const sum = th.requests.reduce((a, r) => ({ prompt: a.prompt + promptSize(r.usage), read: a.read + r.usage.cacheRead, out: a.out + r.usage.output, think: a.think + r.usage.thinking }), { prompt: 0, read: 0, out: 0, think: 0 });
     assert.deepEqual(sum, { prompt: want.total.input_tokens, read: want.total.cached_input_tokens, out: want.total.output_tokens, think: want.total.reasoning_output_tokens });
     assert.deepEqual(th.requests.at(-1).limit, want.limit);

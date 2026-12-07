@@ -203,6 +203,91 @@ test('end to end: an idle gap found by the engine becomes the top insight', () =
   near(rd.totals.avoidableShare, 0.2415 / a.totals.cost);
 });
 
+test('stale context leaves out the system prompt and instruction files, and says it is an estimate', () => {
+  const a = sample();
+  a.items[0].staleCost = 5; // baseline
+  a.items[3].staleCost = 1; // CLAUDE.md
+  const stale = byId(buildInsights(a), 'stale-context');
+  near(stale.savings, 9 - 0.95 - 0.4);
+  assert.match(stale.detail, /^An estimated \$9\.00 of cache-read cost .* instruction files not counted.*; \$1\.35 of that is already counted under duplicates and oversized results\. Estimate: had that old context been cleared or compacted at a task boundary, \$7\.65 would have been saved\.$/);
+  assert.equal(row(stale, 'Instructions & memory'), undefined);
+  assert.equal(row(stale, 'System prompt & tool definitions'), undefined);
+});
+
+test('worked example: the four avoidable findings never claim the same dollar', () => {
+  // One conversation, 5 minute cache, no output. "Stale" here means more than 2 requests old.
+  //   request 0  writes 10000: CLAUDE.md (3500 chars = 1000 tokens) and a baseline of 9000
+  //   request 1  adds a 20000-token test log (oversized)
+  //   request 2  adds a 1000-token file
+  //   request 3  adds the same file again (duplicate)
+  //   request 4  adds a 400-token reminder
+  //   requests 5, 6 and 8 add nothing and read everything from the cache
+  //   request 7  comes after a 1000 s pause and writes all 32400 tokens again
+  const read = () => item('file', 'Read', CART, 3_500, { sig: '3500:abc' });
+  const sec = (s) => t0 + s * 1_000;
+  const a = analyze(
+    [
+      thread({
+        requests: [
+          request({ ts: sec(0), usage: { cacheWrite5m: 10_000 }, added: [item('memory', 'CLAUDE.md', '/home/dev/acme-shop/CLAUDE.md', 3_500)] }),
+          request({ ts: sec(1), usage: { cacheRead: 10_000, cacheWrite5m: 20_000 }, added: [item('shell', 'Bash', 'npm test', 70_000)] }),
+          request({ ts: sec(2), usage: { cacheRead: 30_000, cacheWrite5m: 1_000 }, added: [read()] }),
+          request({ ts: sec(3), usage: { cacheRead: 31_000, cacheWrite5m: 1_000 }, added: [read()] }),
+          request({ ts: sec(4), usage: { cacheRead: 32_000, cacheWrite5m: 400 }, added: [item('hook', 'reminder', '', 1_400)] }),
+          request({ ts: sec(5), usage: { cacheRead: 32_400 } }),
+          request({ ts: sec(6), usage: { cacheRead: 32_400 } }),
+          request({ ts: sec(1_006), usage: { cacheWrite5m: 32_400 } }),
+          request({ ts: sec(1_007), usage: { cacheRead: 32_400 } }),
+        ],
+      }),
+    ],
+    { prices: TEST_PRICES, staleAfter: 2 },
+  );
+  const rd = buildReportData(a);
+  const savings = (id) => byId(rd.insights, id).savings;
+
+  // Idle: request 7 pays 12.5e-6 instead of 1e-6 for 32400 tokens. Only that premium is claimed,
+  // and it is 'rebuild' cost, which none of the other three findings touch.
+  near(savings('idle-rebuilds'), 32_400 * 11.5e-6); // 0.3726
+  near(a.totals.costByKind.rebuild, 32_400 * 12.5e-6); // 0.405
+
+  // Oversized: the log was written once (0.25) and read from the cache by requests 2-6 and 8
+  // (6 x 0.02). Trimmed to 2000 tokens, 90% of that goes: (0.25 + 0.12) x 0.9.
+  near(savings('heavy-results'), 0.333);
+  // Duplicates: the second copy of the file, written once (0.0125) and read by requests 4, 5, 6
+  // and 8 (4 x 0.001). Its re-write in request 7 belongs to the idle finding.
+  near(savings('duplicates'), 0.0165);
+
+  // Stale cache reads, per entry (requests more than 2 after the one that added it):
+  //   log         requests 4, 5, 6, 8   4 x 0.02   = 0.08    90% of it already under oversized
+  //   file        requests 5, 6, 8      3 x 0.001  = 0.003
+  //   second copy requests 6, 8         2 x 0.001  = 0.002   already under duplicates
+  //   reminder    request 8             1 x 0.0004 = 0.0004
+  //   CLAUDE.md   requests 3, 4, 5, 6, 8: 0.005, and the baseline: not counted, a clear reloads them
+  const staleOf = (cat) => a.items.find((it) => it.cat === cat).staleCost;
+  near(staleOf('shell'), 0.08);
+  near(staleOf('file'), 0.005);
+  near(staleOf('hook'), 0.0004);
+  assert.deepEqual([staleOf('memory'), staleOf('baseline')], [0, 0]);
+  near(a.oversized.staleSavings, 0.072);
+  near(a.dupes[0].staleCost, 0.002);
+  // What is left for the stale finding: 0.008 of the log, the first file copy, the reminder.
+  near(savings('stale-context'), 0.008 + 0.003 + 0.0004);
+  // Every stale dollar is claimed exactly once.
+  near(savings('stale-context') + a.oversized.staleSavings + a.dupes[0].staleCost, 0.0854);
+
+  near(rd.totals.avoidableCost, 0.3726 + 0.333 + 0.0165 + 0.0114);
+  // The rest of the bill is what no finding claims:
+  //   baseline and CLAUDE.md, written once and read 7 times        10000 x (12.5 + 7) e-6 = 0.195
+  //   the cache-read price request 7 would have paid anyway        32400 x 1e-6           = 0.0324
+  //   the log's remaining 10% (0.037) minus its stale part (0.008)                          0.029
+  //   the first file copy: 0.0125 + 5 x 0.001 - 0.003 stale                                 0.0145
+  //   the reminder: 0.005 + 3 x 0.0004 - 0.0004 stale                                       0.0058
+  near(a.totals.cost, 0.7335 + 0.195 + 0.0324 + 0.029 + 0.0145 + 0.0058); // 1.0102
+  assert.deepEqual(rd.insights.slice(0, 4).map((i) => i.id), ['idle-rebuilds', 'heavy-results', 'duplicates', 'stale-context']);
+  assert.equal(byId(rd.insights, 'stale-context').title, 'Context older than 2 requests cost $0.01 to keep re-sending');
+});
+
 // ---------------------------------------------------------------------------------------------
 // Report data
 // ---------------------------------------------------------------------------------------------
@@ -249,6 +334,46 @@ test('report data: one row per session, most expensive first', () => {
   );
   near(s.cost, 0.2505 + 0.04025 + 0.75);
   assert.deepEqual([rd.sessions[1].title, rd.sessions[1].source, rd.sessions[1].subagents, rd.sessions[1].models], ['Write the changelog', 'codex', 0, ['test-model']]);
+});
+
+test('a session with subagent threads only (a Codex review run) gets a row, a tree node and fitting words', () => {
+  // The parent of a Codex review logs no usage, so the session arrives as subagent threads alone.
+  const sub = (o) => thread({ source: 'codex', project: '/home/dev/acme-api', sessionId: 'review-1', isSubagent: true, ...o });
+  const review = sub({ threadId: 'r1', agentType: 'review', title: 'Review the diff against main', requests: [request({ ts: t0, turnTitle: 'Review the diff against main', usage: { input: 8_000, output: 30 } })] });
+  const tests = sub({ threadId: 'r2', agentType: null, title: 'Check the tests', requests: [request({ ts: t0 + 60_000, usage: { input: 6_000 } })] });
+  const main = thread({ sessionId: 'a', requests: [request({ ts: t0 + 1_000, usage: { cacheWrite5m: 20_000 } })] });
+
+  const rd = buildReportData(analyze([review, tests, main], { prices: TEST_PRICES }));
+  assert.deepEqual(JSON.parse(JSON.stringify(rd)), rd, 'no undefined, NaN or Infinity anywhere');
+  assert.deepEqual([rd.totals.sessions, rd.totals.threads, rd.totals.subagentThreads, rd.totals.requests], [2, 3, 2, 3]);
+  // Main session: 20000 x 12.5e-6 = 0.25. Review: 8000 x 10e-6 + 30 x 50e-6 = 0.0815, and 6000 x 10e-6 = 0.06.
+  assert.deepEqual(rd.sessions.map((s) => s.sessionId), ['a', 'review-1']);
+  const s = rd.sessions[1];
+  assert.deepEqual(
+    { ...s, cost: 0 },
+    { project: '/home/dev/acme-api', sessionId: 'review-1', title: 'Review the diff against main', source: 'codex', firstTs: t0, lastTs: t0 + 60_000, requests: 2, cost: 0, peakContext: 8_000, subagents: 2, models: ['test-model'] },
+  );
+  near(s.cost, 0.1415);
+
+  const project = rd.trees.find((t) => t.id === 'session').root.ch.find((n) => n.n === 'dev/acme-api');
+  near(project.v, 0.1415);
+  assert.deepEqual(project.ch.map((n) => n.n), ['Review the diff against main · 2026-11-02']);
+  assert.deepEqual(project.ch[0].ch.map((n) => [n.n, n.ch[0].n]), [['agent: review', '#1 Review the diff against main'], ['agent: subagent', '#1']]);
+
+  // Next to a real main session the baseline finding describes the main sessions.
+  assert.equal(row(byId(rd.insights, 'baseline'), 'Median baseline (main sessions)'), '20.0k tokens');
+
+  // Without any, it must not speak of main sessions. Baselines 8000 and 6000: median 7000,
+  // cost 0.08 + 0.06 of 0.1415 in total.
+  const only = buildReportData(analyze([review, tests], { prices: TEST_PRICES }));
+  assert.deepEqual(JSON.parse(JSON.stringify(only)), only);
+  assert.deepEqual([only.totals.sessions, only.sessions.length, only.sessions[0].subagents], [1, 1, 2]);
+  const baseline = byId(only.insights, 'baseline');
+  assert.equal(baseline.title, 'System prompt and tool definitions: 7.0k tokens per subagent run, $0.14 in total (99% of spend)');
+  assert.match(baseline.detail, /a typical subagent run already holds 7\.0k tokens/);
+  assert.equal(row(baseline, 'Median baseline (subagent runs)'), '7.0k tokens');
+  assert.equal(row(byId(only.insights, 'subagent-overhead'), 'Subagent runs'), '2');
+  assert.doesNotMatch(JSON.stringify(only.insights), /main session|NaN|undefined/);
 });
 
 test('report data from randomised threads is complete, consistent and plain JSON', () => {

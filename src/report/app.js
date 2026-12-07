@@ -264,27 +264,47 @@
     }
     return w;
   }
-  /** Shorten a label to fit. Paths keep their tail: the file name is the part worth reading. */
+  const isPath = (s) => s.includes('/') && !s.includes(' ');
+  /** Shorten a label to fit, or return '' when what is left would say nothing. A path loses whole
+   *  leading folders first, so the file name stays readable. Whatever is cut after that is cut at
+   *  the end and keeps at least five characters: never a tail like "…a.ts". */
   function fit(s, maxW, fid) {
     if (textW(s, fid) <= maxW) return s;
-    const tail = s.includes('/') && !s.includes(' ');
-    const cut = (n) => (tail ? '…' + s.slice(s.length - n) : s.slice(0, n) + '…');
+    if (isPath(s)) {
+      for (let i = s.indexOf('/'); i >= 0 && i < s.length - 1; i = s.indexOf('/', i + 1)) {
+        if (textW('…' + s.slice(i), fid) <= maxW) return '…' + s.slice(i);
+      }
+      s = s.slice(s.lastIndexOf('/') + 1);
+      if (textW(s, fid) <= maxW) return s;
+    }
+    const cut = (n) => s.slice(0, n).trimEnd() + '…';
     let a = 0, b = s.length - 1;
     while (a < b) {
       const mid = (a + b + 1) >> 1;
       if (textW(cut(mid), fid) <= maxW) a = mid; else b = mid - 1;
     }
-    return a > 1 ? cut(a) : '';
+    return cut(a).length > 5 ? cut(a) : '';
   }
 
-  /** A box name on one line, or broken at a space onto two when the box is tall enough. */
+  /** A box name broken at spaces onto at most `max` lines; the last line is shortened if needed. */
   function nameLines(s, maxW, max) {
-    if (max < 2 || textW(s, 'n') <= maxW || (s.includes('/') && !s.includes(' '))) { const one = fit(s, maxW, 'n'); return one ? [one] : []; }
-    const words = s.split(' ');
-    let n = 0;
-    while (n < words.length - 1 && textW(words.slice(0, n + 1).join(' '), 'n') <= maxW) n++;
-    if (!n) { const one = fit(s, maxW, 'n'); return one ? [one] : []; }
-    return [words.slice(0, n).join(' '), fit(words.slice(n).join(' '), maxW, 'n')].filter(Boolean);
+    const words = isPath(s) ? [s] : s.split(' ');
+    const lines = [];
+    let i = 0;
+    while (i < words.length && lines.length < max - 1) {
+      let n = i;
+      while (n < words.length && textW(words.slice(i, n + 1).join(' '), 'n') <= maxW) n++;
+      if (n === i) break;
+      lines.push(words.slice(i, n).join(' '));
+      i = n;
+    }
+    if (i < words.length) {
+      const rest = fit(words.slice(i).join(' '), maxW, 'n');
+      // Nothing readable left for the last line: one shortened line, never a first half that looks whole.
+      if (!rest) { const one = lines.length ? fit(s, maxW, 'n') : ''; return one ? [one] : []; }
+      lines.push(rest);
+    }
+    return lines;
   }
 
   function draw() {
@@ -315,13 +335,14 @@
       const two = h >= 40 && w >= 72;
       ctx.fillStyle = p.ink;
       ctx.font = fontName;
-      const lines = nameLines(str(r.d.n), w - 14, h >= 64 ? 2 : 1);
+      const lines = nameLines(str(r.d.n), w - 14, Math.max(1, Math.min(3, Math.floor((h - 6) / LINE_H) - (two ? 1 : 0))));
       let ty = y + h / 2 + 0.5 - ((lines.length + (two ? 1 : 0) - 1) * LINE_H) / 2;
       for (const line of lines) { ctx.fillText(line, x0 + 7, ty); ty += LINE_H; }
       if (two) {
         ctx.font = fontVal;
-        const v = val(r);
-        const line = fit(`${S.mode === 'v' ? usd(v) : tok(v) + ' tokens'}   ${pct(share(v, rootVal))}`, w - 14, 'v');
+        const v = val(r), amount = S.mode === 'v' ? usd(v) : tok(v) + ' tokens';
+        // A number is shown whole or not at all: a cut-off figure reads as a different figure.
+        const line = [`${amount}   ${pct(share(v, rootVal))}`, amount].find((s) => textW(s, 'v') <= w - 14);
         if (line) ctx.fillText(line, x0 + 7, ty + 1);
       }
     }
@@ -687,11 +708,20 @@
   function drawCard() {
     const c = el('canvas', { width: 1200, height: 630 }), g = c.getContext('2d');
     const family = cssVar('--font-figure');
+    // Text that is too wide gets smaller type. Nothing on the card is ever cut off.
+    // shortcut: stops at 12px, where a category label of about 60 characters still fits; wrap onto
+    // two lines if labels ever get longer than that.
+    const sizeFor = (text, size, weight, maxW) => {
+      for (;;) {
+        g.font = `${weight} ${size}px ${family}`;
+        if (!maxW || size <= 12 || g.measureText(text).width <= maxW) return size;
+        size--;
+      }
+    };
     const put = (text, x, y, size, color, weight = 600, align = 'left', maxW = 0) => {
-      g.font = `${weight} ${size}px ${family}`;
+      sizeFor(text, size, weight, maxW);
       g.fillStyle = cssVar(color);
       g.textAlign = align;
-      while (maxW && text.length > 2 && g.measureText(text).width > maxW) text = text.slice(0, -2) + '…';
       g.fillText(text, x, y);
       return g.measureText(text).width;
     };
@@ -713,11 +743,16 @@
     const causeTotal = cause ? num(cause.nodes[0].d.v) : 0;
     const topCauses = cause ? cause.nodes.filter((r) => r.depth === 1).sort((a, b) => num(b.d.v) - num(a.d.v)).slice(0, 3) : [];
     if (topCauses.length) put('Where it went', 690, 176, 22, '--text-dim', 500);
+    // The category label, never the node name: a name could be a path or a prompt.
+    const causeLabel = (r) => str(cats[r.d.c]?.label || r.d.c);
+    // One type size for the three labels: the largest at which the longest still fits beside its share.
+    g.font = `700 27px ${family}`;
+    const labelRoom = 446 - 20 - g.measureText('100%').width;
+    const labelSize = Math.min(27, ...topCauses.map((r) => sizeFor(causeLabel(r), 27, 600, labelRoom)));
     topCauses.forEach((r, n) => {
       const y = 200 + n * 88;
-      const w = put(pct(share(r.d.v, causeTotal)), 1136, y + 28, 27, '--text', 700, 'right');
-      // The category label, never the node name: a name could be a path or a prompt.
-      put(str(cats[r.d.c]?.label || r.d.c), 690, y + 28, 27, '--text', 600, 'left', 446 - w - 20);
+      put(pct(share(r.d.v, causeTotal)), 1136, y + 28, 27, '--text', 700, 'right');
+      put(causeLabel(r), 690, y + 28, labelSize, '--text', 600);
       g.fillStyle = cssVar('--line');
       g.fillRect(690, y + 42, 446, 16);
       g.fillStyle = css(catBase(str(r.d.c)));

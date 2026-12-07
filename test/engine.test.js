@@ -421,6 +421,38 @@ test('the same content after a compaction is not a duplicate', () => {
   assert.deepEqual(a.dupes, []);
 });
 
+test('repeated content is a duplicate group only when one copy is at least 500 tokens', () => {
+  // An Edit confirmation (40 chars) and a test log arrive together, twice. `scale` is the tokens
+  // per char the two deltas measure: delta = (40 + logChars) x scale.
+  const twice = (logChars, scales = [0.5, 0.5]) => {
+    const reqs = [request({ ts: t0, usage: { cacheWrite5m: 10_000 } })];
+    let T = 10_000;
+    for (const scale of scales) {
+      const delta = (40 + logChars) * scale;
+      reqs.push(request({ ts: t0 + reqs.length * 1_000, usage: { cacheRead: T, cacheWrite5m: delta }, added: [item('file', 'Edit', CART, 40, { sig: '40:ok' }), item('shell', 'Bash', 'npm test', logChars, { sig: logChars + ':log' })] }));
+      T += delta;
+    }
+    reqs.push(request({ ts: t0 + reqs.length * 1_000, usage: { cacheRead: T } }));
+    return run(reqs);
+  };
+
+  // 1000 chars at 0.5 tokens per char: two copies of 500 tokens. The confirmations are 20 tokens
+  // each: repeated, but too small to be a finding.
+  const a = twice(1_000);
+  assert.deepEqual(a.dupes.map((g) => [g.cat, g.tool, g.target, g.copies, g.tokens, g.maxTokens]), [['shell', 'Bash', 'npm test', 2, 1_000, 500]]);
+  // The second log: written once (500 x 12.5e-6), read once from the cache (500 x 1e-6).
+  near(a.dupes[0].wastedCost, 0.00625 + 0.0005);
+  assert.equal(find(a, 'file', 'Edit').n, 2, 'the confirmations are still counted as context');
+  near(find(a, 'file', 'Edit').tokens, 40);
+
+  // 998 chars: two copies of 499 tokens, one token short.
+  assert.deepEqual(twice(998).dupes, []);
+
+  // One large copy is enough: the first delta measures the log at 250 tokens, the second at 500.
+  const uneven = twice(1_000, [0.25, 0.5]);
+  assert.deepEqual(uneven.dupes.map((g) => [g.copies, g.tokens, g.maxTokens]), [[2, 750, 500]]);
+});
+
 /** Four requests one second apart; the window boundary falls between the second and the third. */
 function windowThread() {
   return [
@@ -531,6 +563,44 @@ test('request 0 uses the thread\'s own chars-per-token ratio once five deltas ar
   near(run(build(4), { cpt: 4 }).threads[0].baselineTokens, 10_000 - 5_000 / 4, 'opts.cpt replaces the default');
 });
 
+test('worked example: the measured ratio is the median of the later deltas, dense deltas left out', () => {
+  // Request 0: a prompt of 10000 tokens with a 6000-char CLAUDE.md logged. Then one item per request:
+  //   chars  tokens  chars per token
+  //     800     500  1.6
+  //     400     200  2
+  //     500     200  2.5
+  //    1000     200  5
+  //     800     200  4
+  //     120    1000  0.12: denser than 1.2 chars per token, so most of it is unlogged content
+  // The last delta says nothing about the text, it is left out. Median of the other five: 2.5.
+  // (Their mean is 3.02, all chars over all tokens 2.69, with the dense delta the median is 2.25.)
+  const deltas = [[800, 500], [400, 200], [500, 200], [1_000, 200], [800, 200], [120, 1_000]];
+  const build = (list) => {
+    const reqs = [request({ ts: t0, usage: { cacheWrite5m: 10_000 }, added: [item('memory', 'CLAUDE.md', '/home/dev/acme-shop/CLAUDE.md', 6_000)] })];
+    let T = 10_000;
+    for (const [chars, tokens] of list) {
+      reqs.push(request({ ts: t0 + reqs.length * 1_000, usage: { cacheRead: T, cacheWrite5m: tokens }, added: [item('shell', 'Bash', 'npm test', chars)] }));
+      T += tokens;
+    }
+    return reqs;
+  };
+  const a = run(build(deltas));
+  // CLAUDE.md: 6000 / 2.5 = 2400 tokens. Baseline: 10000 - 2400 = 7600.
+  near(find(a, 'memory').tokens, 2_400);
+  near(a.threads[0].baselineTokens, 7_600);
+  near(find(a, 'baseline').tokens, 7_600);
+  // The later items keep their measured sizes: 500 + 4 x 200, plus 120 / 1.2 = 100 of the dense
+  // delta; its other 900 tokens are unlogged.
+  near(find(a, 'shell').tokens, 1_400);
+  near(find(a, 'unlogged').tokens, 900);
+
+  // With only four usable deltas (the dense one does not count) the default applies:
+  // 6000 / 3.5 = 1714.29 tokens, baseline 8285.71.
+  const few = run(build([...deltas.slice(0, 4), deltas[5]]));
+  near(find(few, 'memory').tokens, 6_000 / 3.5);
+  near(few.threads[0].baselineTokens, 10_000 - 6_000 / 3.5);
+});
+
 test('a small negative delta removes tokens from the oldest entries after the baseline', () => {
   const a = run([
     request({ ts: t0, usage: { cacheWrite5m: 10_000, output: 100 }, outputs: [part('text', 10)] }),
@@ -565,7 +635,8 @@ test('stale cost is carry paid more than staleAfter requests after the entry was
   const still = (i, T) => request({ ts: t0 + i * 1_000, usage: { cacheRead: T } });
   const a = run(
     [
-      request({ ts: t0, usage: { cacheWrite5m: 10_000 } }),
+      // CLAUDE.md: 3500 chars = 1000 tokens of the first prompt, the baseline is the other 9000.
+      request({ ts: t0, usage: { cacheWrite5m: 10_000 }, added: [item('memory', 'CLAUDE.md', '/home/dev/acme-shop/CLAUDE.md', 3_500)] }),
       // The file (1000 tokens) arrives with request 1 and is carried by requests 2, 3 and 4.
       request({ ts: t0 + 1_000, usage: { cacheRead: 10_000, cacheWrite5m: 1_000 }, added: [item('file', 'Read', CART, 3_500)] }),
       still(2, 11_000),
@@ -578,6 +649,10 @@ test('stale cost is carry paid more than staleAfter requests after the entry was
   near(file.costByKind.carry, 3 * 1_000 * 1e-6);
   near(file.staleCost, 1_000 * 1e-6, 'only request 4 is more than 2 requests after request 1');
   assert.equal(find(a, 'baseline').staleCost, 0, 'the baseline is never stale');
+  // CLAUDE.md is carried by requests 1 to 4, two of them more than 2 requests after request 0.
+  // It is not stale either: a clear loads it again.
+  near(find(a, 'memory').costByKind.carry, 4 * 1_000 * 1e-6);
+  assert.equal(find(a, 'memory').staleCost, 0, 'instruction files are never stale');
   assert.equal(a.staleAfter, 2);
 });
 
