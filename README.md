@@ -2,6 +2,11 @@
 
 **A flame graph of where your AI coding agent's tokens went.**
 
+[![ci](https://github.com/ardaemirokutan/tokenflame/actions/workflows/ci.yml/badge.svg)](https://github.com/ardaemirokutan/tokenflame/actions/workflows/ci.yml)
+![license: MIT](https://img.shields.io/badge/license-MIT-blue)
+![dependencies: 0](https://img.shields.io/badge/dependencies-0-brightgreen)
+![node: 20+](https://img.shields.io/badge/node-20%2B-339933)
+
 Your Claude Code or Codex limit ran out again and you cannot tell why. Usage trackers show how
 much you spent. tokenflame shows what you spent it on: which file reads, command outputs, MCP
 servers, instruction files and idle pauses filled the context window, and what each one cost
@@ -89,7 +94,7 @@ saved:
 
   What to fix (estimated savings)
   1.    $7.44  Context older than 100 requests cost $7.44 to keep re-sending
-  2.    $3.53  11 cold-cache resumes re-wrote 942k tokens ($3.53)
+  2.    $3.53  11 cold-cache resumes paid again for 942k tokens ($3.53)
   3.    $3.39  3 tool results over 10.0k tokens cost $4.13 ($3.39 avoidable)
 ```
 

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -244,4 +244,148 @@ test('the demo generator is deterministic and the parser finds what it reports',
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+// --- Review findings. Everything below is written to a scratch directory: synthetic lines only. ---
+
+/** Write `files` ({ 'relative/path.jsonl': [record, ...] }) under a scratch root and hand the root to `run`. */
+async function scratch(files, run) {
+  const root = await mkdtemp(join(tmpdir(), 'tokenflame-claude-'));
+  try {
+    for (const [rel, lines] of Object.entries(files)) {
+      const path = join(root, ...rel.split('/'));
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+    }
+    return await run(root);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+const at = (sec) => new Date(Date.UTC(2026, 10, 30, 9, 0, sec)).toISOString();
+const ask = (sec, text, cwd = '/home/dev/acme-shop') => ({ type: 'user', timestamp: at(sec), cwd, message: { role: 'user', content: text } });
+const reply = (sec, id, usage, cwd = '/home/dev/acme-shop') => ({
+  type: 'assistant',
+  timestamp: at(sec),
+  cwd,
+  message: { id, model: 'claude-opus-5-5', role: 'assistant', content: [{ type: 'text', text: 'Done.' }], usage },
+});
+const use = (u = {}) => ({ input_tokens: 5, cache_creation_input_tokens: 0, cache_read_input_tokens: 1000, output_tokens: 20, ...u });
+const SHOP = 'projects/-home-dev-acme-shop';
+const API = 'projects/-home-dev-acme-api';
+// Permission bits mean nothing to root or on Windows, so an unreadable path cannot be staged there.
+const cannotLock = process.platform === 'win32' || process.getuid?.() === 0;
+
+test('a malformed record is counted and skipped, the other records and sessions survive', async () => {
+  const files = {
+    [`${SHOP}/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jsonl`]: [
+      ask(1, 'Fix the cart total rounding bug'),
+      // `files` must be a list, and a text block must hold text.
+      { type: 'attachment', timestamp: at(2), attachment: { type: 'instructions', files: {} }, rendered: [{ content: 'Keep money in integer cents.' }] },
+      { type: 'user', timestamp: at(3), isMeta: true, message: { role: 'user', content: [{ type: 'text', text: 42 }] } },
+      reply(4, 'msg_m1', use()),
+    ],
+    [`${API}/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jsonl`]: [ask(5, 'Add a health endpoint', '/home/dev/acme-api'), reply(6, 'msg_m2', use(), '/home/dev/acme-api')],
+  };
+  await scratch(files, async (root) => {
+    const { threads, stats, warnings } = await parseClaude({ dir: join(root, 'projects') });
+    assert.deepEqual(threads.map((t) => t.project), ['/home/dev/acme-shop', '/home/dev/acme-api']);
+    assert.equal(stats.badLines, 2);
+    assert.deepEqual(warnings, ['Claude Code: 2 unreadable lines skipped']);
+    assert.deepEqual(label(threads[0].requests[0].added), [['user', 'prompt', '']]);
+    for (const t of threads) for (const r of t.requests) for (const item of r.added) assert.ok(Number.isFinite(item.chars), 'every item has a size');
+  });
+});
+
+test('a file or a directory that cannot be read is one warning, the rest is parsed', { skip: cannotLock }, async () => {
+  const files = {
+    [`${SHOP}/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jsonl`]: [ask(1, 'Fix the cart total rounding bug'), reply(2, 'msg_u1', use())],
+    [`${SHOP}/cccccccc-cccc-4ccc-8ccc-cccccccccccc.jsonl`]: [ask(3, 'Locked file'), reply(4, 'msg_u2', use())],
+    [`${API}/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jsonl`]: [ask(5, 'Locked directory', '/home/dev/acme-api'), reply(6, 'msg_u3', use(), '/home/dev/acme-api')],
+  };
+  await scratch(files, async (root) => {
+    const lockedFile = join(root, ...SHOP.split('/'), 'cccccccc-cccc-4ccc-8ccc-cccccccccccc.jsonl');
+    const lockedDir = join(root, ...API.split('/'));
+    await chmod(lockedFile, 0o000);
+    await chmod(lockedDir, 0o000);
+    try {
+      const { threads, warnings } = await parseClaude({ dir: join(root, 'projects') });
+      assert.deepEqual(threads.map((t) => t.title), ['Fix the cart total rounding bug']);
+      assert.deepEqual(warnings, [`Could not read ${lockedDir}: EACCES`, 'Claude Code: 1 transcript files could not be read']);
+    } finally {
+      await chmod(lockedDir, 0o755);
+    }
+  });
+});
+
+test('usage counters that are not finite non-negative numbers never enter arithmetic', async () => {
+  const lines = [
+    ask(1, 'Fix the cart total rounding bug'),
+    reply(2, 'msg_n1', use({ input_tokens: '10', output_tokens: 1 })),
+    reply(3, 'msg_n2', use({ cache_read_input_tokens: -5 })),
+    reply(4, 'msg_n3', use({ cache_creation: { ephemeral_1h_input_tokens: '800' } })),
+    reply(5, 'msg_n4', use()),
+  ];
+  // 1e999 is valid JSON and parses to Infinity.
+  const big = JSON.stringify(reply(6, 'msg_n5', use())).replace('"output_tokens":20', '"output_tokens":1e999');
+  await scratch({}, async (root) => {
+    const path = join(root, ...SHOP.split('/'), 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jsonl');
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, lines.map((l) => JSON.stringify(l)).join('\n') + '\n' + big + '\n');
+    const { threads, stats, warnings } = await parseClaude({ dir: join(root, 'projects') });
+    assert.equal(threads.length, 1);
+    assert.deepEqual(threads[0].requests.map((r) => r.usage), [{ input: 5, cacheRead: 1000, cacheWrite5m: 0, cacheWrite1h: 0, output: 20, thinking: 0 }]);
+    assert.equal(stats.badLines, 4);
+    assert.deepEqual(warnings, ['Claude Code: 4 unreadable lines skipped']);
+  });
+});
+
+test('a later usage block that states the 5m/1h split replaces the inferred one', async () => {
+  const inferred = use({ cache_creation_input_tokens: 1000, output_tokens: 1 });
+  const stated = use({ cache_creation_input_tokens: 1000, cache_creation: { ephemeral_5m_input_tokens: 200, ephemeral_1h_input_tokens: 800 }, output_tokens: 30 });
+  const lines = [
+    ask(1, 'Fix the cart total rounding bug'),
+    reply(2, 'msg_s1', inferred),
+    reply(2, 'msg_s1', stated),
+    ask(3, 'And the other way round'),
+    reply(4, 'msg_s2', stated),
+    reply(4, 'msg_s2', inferred),
+  ];
+  await scratch({ [`${SHOP}/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jsonl`]: lines }, async (root) => {
+    const { threads } = await parseClaude({ dir: join(root, 'projects') });
+    const want = { input: 5, cacheRead: 1000, cacheWrite5m: 200, cacheWrite1h: 800, output: 30, thinking: 0 };
+    assert.deepEqual(threads[0].requests.map((r) => r.usage), [want, want]);
+  });
+});
+
+test('the project filter is applied before request ids are marked as seen', async () => {
+  // The same two API calls logged under two project folders; the copy in acme-api reaches further.
+  const shop = [ask(1, 'Fix the cart total rounding bug'), reply(2, 'msg_p1', use()), ask(3, 'Now add a test'), reply(4, 'msg_p2', use())];
+  const api = [...shop, ask(5, 'Add a health endpoint', '/home/dev/acme-api'), reply(6, 'msg_p3', use(), '/home/dev/acme-api')];
+  const files = { [`${SHOP}/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jsonl`]: shop, [`${API}/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jsonl`]: api };
+  await scratch(files, async (root) => {
+    const { threads, stats } = await parseClaude({ dir: join(root, 'projects'), project: 'acme-shop' });
+    assert.deepEqual(threads.map((t) => [t.project, t.requests.length]), [['/home/dev/acme-shop', 2]]);
+    assert.equal(stats.requests, 2);
+    // Without a filter the copy that reaches furthest keeps every call, once.
+    const all = await parseClaude({ dir: join(root, 'projects') });
+    assert.deepEqual(all.threads.map((t) => t.requests.length), [3]);
+  });
+});
+
+test('the subagent layout is detected below the scanned root, not anywhere in its path', async () => {
+  // An archive kept in a folder that happens to be called "subagents".
+  const session = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const dir = `subagents/${SHOP}`;
+  const files = {
+    [`${dir}/${session}.jsonl`]: [ask(1, 'Fix the cart total rounding bug'), reply(2, 'msg_l1', use())],
+    [`${dir}/${session}/subagents/agent-a1.jsonl`]: [ask(3, 'Find all usages of formatPrice.'), reply(4, 'msg_l2', use())],
+    [`${dir}/${session}/subagents/workflows/run-1/journal.jsonl`]: [{ type: 'started', agentId: 'a1' }], // bookkeeping, not a transcript
+  };
+  await scratch(files, async (root) => {
+    const { threads, stats } = await parseClaude({ dir: join(root, 'subagents', 'projects') });
+    assert.deepEqual(threads.map((t) => [t.sessionId, t.threadId, t.project]), [[session, 'main', '/home/dev/acme-shop'], [session, 'a1', '/home/dev/acme-shop']]);
+    assert.equal(stats.files, 2);
+  });
 });

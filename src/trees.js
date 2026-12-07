@@ -21,6 +21,9 @@ export function targetName(target) {
   return cut(t);
 }
 
+/** Name of a project node in the session tree. */
+export const projectName = (project) => targetName(project) || '(no project)';
+
 function localDay(ts) {
   const d = new Date(ts);
   const p = (n) => String(n).padStart(2, '0');
@@ -127,8 +130,8 @@ function sessionTree(analysis) {
   const root = blank('Total', 'root');
   const folded = new Map();
   for (const th of analysis.threads) {
-    const projectName = targetName(th.project) || '(no project)';
-    const project = child(root, th.project, projectName, 'root', projectName !== th.project ? th.project : undefined);
+    const name = projectName(th.project);
+    const project = child(root, th.project, name, 'root', name !== th.project ? th.project : undefined);
     const key = sessionKey(th);
     if (!shown.has(key)) {
       const more = child(project, '\u0000more', '', 'root');
@@ -156,10 +159,14 @@ function sessionTree(analysis) {
 
 function modelTree(analysis) {
   const root = blank('Total', 'root');
-  for (const it of analysis.items) {
-    const model = child(root, it.model, it.model || '(unknown model)', 'root');
-    const who = it.isSubagent ? `subagent: ${it.agentType ?? 'unknown'}` : 'main';
-    addTo(child(child(model, who, who, 'root'), it.cat, catLabel(it.cat), it.cat), it.cost, it.tokens, it.costByKind, it.n);
+  // Per-thread rows by serving model, not analysis.items: an item's model is only the one that first
+  // added it, and a model's subtree must be what the requests it served cost (totals.costByModel).
+  for (const th of analysis.threads) {
+    const who = th.isSubagent ? `subagent: ${th.agentType ?? 'unknown'}` : 'main';
+    for (const r of th.byModel ?? []) {
+      const model = child(root, r.model, r.model || '(unknown model)', 'root');
+      addTo(child(child(model, who, who, 'root'), r.cat, catLabel(r.cat), r.cat), r.cost, r.tokens, r.costByKind, r.n);
+    }
   }
   return strip(finish(root, [CAUSE_LIMIT, CAUSE_LIMIT], true));
 }

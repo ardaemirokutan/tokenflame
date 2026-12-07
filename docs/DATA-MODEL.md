@@ -90,7 +90,7 @@ Subagents have their own context and their own baseline, so they are separate th
  * @typedef {Object} Limit
  * @property {number} primaryPct     Short window used percent (0-100).
  * @property {number} primaryWindowMin
- * @property {number} [secondaryPct] Long (weekly) window used percent.
+ * @property {number} [secondaryPct] Long window used percent (a week on current plans; read the length from secondaryWindowMin).
  * @property {number} [secondaryWindowMin]
  */
 ```
@@ -288,6 +288,11 @@ export function analyze(threads, opts) // -> Analysis
  *  wastedCost = lifetime cost of every copy after the first. */
 
 /** @typedef {{project:string, sessionId:string, threadId:string, ts:number, cause:'idle'|'compaction'|'model-switch'|'prefix-change', gapSec:number, tokens:number, extraCost:number}} RebuildEvent */
+
+// Additive fields the engine also emits (see the header comment of src/engine.js):
+// ThreadStat.byModel (cost rows per serving model, used by the model tree), RebuildEvent.written
+// (tokens of the rebuild that were billed as cache writes; 0 means uncached input only),
+// DupeGroup.maxTokens (size of the largest copy).
 
 /** @typedef {{day:string, cost:number, costByKind:Kinds, requests:number}} DayStat   day = 'YYYY-MM-DD' local time */
 

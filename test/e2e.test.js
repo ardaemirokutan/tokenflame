@@ -65,6 +65,27 @@ test('--demo --json: the findings the demo was built to show are there', async (
   assert.ok(byId(d, 'heavy-results').evidence.some((e) => e.label.includes('schema.ts')));
 });
 
+test('--demo --json: the trees agree on tokens, and the model tree charges each model what it served', async () => {
+  const d = await demo;
+  const [cause, session, model] = d.trees.map((t) => t.root);
+  near(session.t, cause.t, 'session tree tokens:', 1e-6);
+  near(model.t, cause.t, 'model tree tokens:', 1e-6);
+  const models = Object.keys(d.totals.costByModel);
+  assert.deepEqual(model.ch.map((c) => c.n).sort(), models.slice().sort());
+  for (const node of model.ch) near(node.v, d.totals.costByModel[node.n], `${node.n}:`, 1e-6);
+});
+
+test('--demo --json: the idle finding points at a session node of the session tree', async () => {
+  for (const d of [await demo, await json('--demo', '--redact')]) {
+    const { focus } = byId(d, 'idle-rebuilds');
+    assert.equal(focus.tree, 'session');
+    assert.equal(focus.path.length, 2, 'project, then session');
+    let node = d.trees.find((t) => t.id === 'session').root;
+    for (const name of focus.path) node = node.ch.find((c) => c.n === name) ?? assert.fail(`no node '${name}'`);
+    assert.match(node.d, /^session /);
+  }
+});
+
 test('--demo --redact --json: no project name, path, file name or command is left', async () => {
   const r = await cli('--demo', '--redact', '--json');
   assert.equal(r.code, 0, r.err);
@@ -82,7 +103,12 @@ test('--demo --no-open --out: one HTML file, readable by its owner only', async 
     const r = await cli('--demo', '--no-open', '--out', file);
     assert.equal(r.code, 0, r.err);
     assert.ok(r.out.includes(file), 'the summary names the report file');
-    assert.match(await readFile(file, 'utf8'), /^<!doctype html/i);
+    const html = await readFile(file, 'utf8');
+    assert.match(html, /^<!doctype html/i);
+    // The demo logs a 10080-minute secondary window, but report data carries no window length:
+    // the chart must not call every secondary window weekly.
+    assert.ok(!/weekly window/i.test(html), 'the report calls a window weekly');
+    assert.ok(html.includes('long window'), 'the report has no name for the secondary window');
     if (process.platform !== 'win32') assert.equal((await stat(file)).mode & 0o777, 0o600);
   } finally {
     await rm(dir, { recursive: true, force: true });

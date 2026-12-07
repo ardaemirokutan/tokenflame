@@ -2,7 +2,7 @@
 // See docs/DATA-MODEL.md section 2. File order is the conversation order; timestamps are not monotonic.
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, join, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { listFiles, oneLine, readJsonl, sigOf, toMs } from './common.js';
 
 // A label cut from a long command or prompt must not keep the whole source string alive
@@ -62,20 +62,14 @@ function cleanTitle(text) {
     .replace(/<\/?[a-zA-Z][\w-]*(?:\s[^<>]*)?>/g, ' ');
 }
 
+/** The counters of a usage block, or null when one of them is not a finite non-negative number. */
 function readUsage(u) {
-  const write = u.cache_creation_input_tokens || 0;
   const cc = u.cache_creation || {};
-  const w1h = cc.ephemeral_1h_input_tokens || 0;
+  const counters = [u.input_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens, cc.ephemeral_5m_input_tokens, cc.ephemeral_1h_input_tokens, u.output_tokens, u.output_tokens_details?.thinking_tokens];
+  if (!counters.every((v) => v == null || (Number.isFinite(v) && v >= 0))) return null;
+  const [input, cacheRead, write, w5m, w1h, output, thinking] = counters.map((v) => v ?? 0);
   // Without the split (older versions) every cache write counts as 5 minute.
-  const w5m = Math.max(cc.ephemeral_5m_input_tokens || 0, write - w1h, 0);
-  return {
-    input: u.input_tokens || 0,
-    cacheRead: u.cache_read_input_tokens || 0,
-    cacheWrite5m: w5m,
-    cacheWrite1h: w1h,
-    output: u.output_tokens || 0,
-    thinking: u.output_tokens_details?.thinking_tokens || 0,
-  };
+  return { input, cacheRead, cacheWrite5m: Math.max(w5m, write - w1h, 0), cacheWrite1h: w1h, output, thinking };
 }
 
 function newThread(sessionId, threadId, proj) {
@@ -89,6 +83,7 @@ function newThread(sessionId, threadId, proj) {
 }
 
 function add(t, cat, tool, target, chars, sig) {
+  if (!Number.isFinite(chars)) throw new TypeError('item without a size'); // parseFile counts the record as bad
   const item = { cat, tool, target, chars };
   if (sig) item.sig = sig;
   t.pending.push(item);
@@ -213,8 +208,8 @@ function onAttachment(t, o) {
 
 function onAssistant(t, o, g) {
   const m = o.message;
-  if (!m?.usage) return void g.stats.badLines++;
-  const usage = readUsage(m.usage);
+  const usage = m?.usage && readUsage(m.usage);
+  if (!usage) return void g.stats.badLines++;
   const used = usage.input + usage.cacheRead + usage.cacheWrite5m + usage.cacheWrite1h + usage.output;
   if (!used) return; // synthetic message (API error placeholder), not an API call
   const id = m.id || o.requestId || o.uuid;
@@ -229,7 +224,14 @@ function onAssistant(t, o, g) {
     t.ids.push(id);
   } else {
     // Old versions log a partial usage on the first block lines; the largest value is the final one.
-    for (const k in usage) if (usage[k] > r.usage[k]) r.usage[k] = usage[k];
+    // The two cache-write counters are one amount split in two and move together: a maximum of each
+    // would add an inferred split (all 5 minute) to a stated one. On a tie the pair with 1 hour
+    // writes wins: an inferred split has none.
+    const u = r.usage;
+    const gain = usage.cacheWrite5m + usage.cacheWrite1h - u.cacheWrite5m - u.cacheWrite1h || usage.cacheWrite1h - u.cacheWrite1h;
+    const { cacheWrite5m, cacheWrite1h } = gain > 0 ? usage : u;
+    for (const k in usage) if (usage[k] > u[k]) u[k] = usage[k];
+    Object.assign(u, { cacheWrite5m, cacheWrite1h });
   }
   for (const b of Array.isArray(m.content) ? m.content : []) {
     if (b?.type === 'text') r.outputs.push({ kind: 'text', chars: b.text?.length ?? 0 });
@@ -245,10 +247,11 @@ function onAssistant(t, o, g) {
   }
 }
 
-async function parseFile(path, g) {
+async function parseFile(path, root, g) {
   const name = basename(path, '.jsonl');
   const parts = path.split(sep);
-  const sub = parts.lastIndexOf('subagents');
+  // Only a `subagents` folder below the scanned root is the subagent layout: the root may sit under one.
+  const sub = relative(root, path).split(sep).includes('subagents') ? parts.lastIndexOf('subagents') : -1;
   const agentId = /^agent-(.+)$/.exec(name)?.[1];
   if (sub > 0 && !agentId) return; // workflow journals and other bookkeeping next to agent transcripts
   g.stats.files++;
@@ -295,10 +298,14 @@ async function parseFile(path, g) {
         threads.push(t);
       }
     }
-    if (type === 'assistant') onAssistant(t, o, g);
-    else if (type === 'user') onUser(t, o);
-    else if (type === 'attachment') onAttachment(t, o);
-    else if (o.subtype === 'compact_boundary') compact(t);
+    try {
+      if (type === 'assistant') onAssistant(t, o, g);
+      else if (type === 'user') onUser(t, o);
+      else if (type === 'attachment') onAttachment(t, o);
+      else if (o.subtype === 'compact_boundary') compact(t);
+    } catch {
+      g.stats.badLines++; // a field of the wrong shape: this record is skipped, the file goes on
+    }
   }
   for (const t of threads) {
     t.byId = t.calls = t.pending = null;
@@ -325,24 +332,34 @@ export async function parseClaude({ dir, since, project } = {}) {
   const warnings = [];
   const g = { stats, threads: [], projects: new Map(), agentCalls: new Map() };
   const roots = dir ? [].concat(dir) : defaultDirs();
+  let unreadable = 0;
   for (const root of roots) {
-    for (const file of await listFiles(root, { sinceMs: since })) await parseFile(file.path, g);
+    for (const file of await listFiles(root, { sinceMs: since, warnings })) {
+      try {
+        await parseFile(file.path, root, g);
+      } catch {
+        unreadable++;
+      }
+    }
   }
   if (!stats.files) warnings.push(`No Claude Code transcripts found in ${roots.join(', ')}`);
   if (stats.badLines) warnings.push(`Claude Code: ${stats.badLines} unreadable lines skipped`);
+  if (unreadable) warnings.push(`Claude Code: ${unreadable} transcript files could not be read`);
 
   // A resumed session repeats its history in a new file. The thread that reaches furthest keeps the
   // shared requests, so a plain resume collapses into one complete thread and each API call counts once.
   // shortcut: a fork (two files continuing differently) leaves one of them without its history, which
-  // the engine then books as baseline; follow the uuid chain if forks turn out to be common.
+  // the engine then books as baseline; keeping the shared prefix for context needs a Request the engine
+  // walks but does not bill (a contract change), worth it if forks turn out to be common.
   g.threads.sort((a, b) => b.requests.at(-1).ts - a.requests.at(-1).ts);
   const seen = new Set();
   const needle = project ? String(project).toLowerCase() : '';
   const threads = [];
   for (const t of g.threads) {
-    const requests = t.requests.filter((_, i) => !t.ids[i] || (!seen.has(t.ids[i]) && seen.add(t.ids[i])));
     const proj = t.proj.cwd || t.proj.firstCwd || t.proj.enc.replace(/-/g, '/');
-    if (!requests.length || (needle && !proj.toLowerCase().includes(needle))) continue;
+    if (needle && !proj.toLowerCase().includes(needle)) continue; // before its ids are marked: an excluded copy must not claim them
+    const requests = t.requests.filter((_, i) => !t.ids[i] || (!seen.has(t.ids[i]) && seen.add(t.ids[i])));
+    if (!requests.length) continue;
     stats.requests += requests.length;
     threads.push({
       source: 'claude',

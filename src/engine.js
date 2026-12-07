@@ -24,7 +24,8 @@ export const CATS = [
 ];
 
 const CAT_ID = CATS.map((c) => c[0]);
-const CAT_INDEX = Object.fromEntries(CAT_ID.map((id, i) => [id, i]));
+// No prototype: an item whose category is 'constructor' or '__proto__' must not find an inherited property.
+const CAT_INDEX = Object.assign(Object.create(null), Object.fromEntries(CAT_ID.map((id, i) => [id, i])));
 const NCAT = CATS.length;
 const C_BASELINE = CAT_INDEX.baseline;
 const C_MEMORY = CAT_INDEX.memory;
@@ -76,6 +77,12 @@ function addKinds(into, fresh, carry, rebuild, output) {
  *
  * Beyond docs/DATA-MODEL.md section 5 the result carries a few additive fields:
  * - TurnStat.kindsByCat / tokensByCat: the session tree needs kinds and tokens per category.
+ * - ThreadStat.byModel: rows { model, cat, n, tokens, cost, costByKind } for the model tree. Cost goes
+ *   to the model that served the request; ItemAgg.model only names the model that first added an item.
+ * - RebuildEvent.written: the part of `tokens` billed at the cache-write price. 0 means the request
+ *   logged no cache write: everything rebuilt was billed as uncached input.
+ * - One window rule for sizes: an entry's tokens count (ItemAgg.tokens, tokensByCat, byModel) when
+ *   the entry is charged inside the window, on the turn and model of the first request that charges it.
  * - DupeGroup.staleCost / rebuildCost: the parts of wastedCost that other insights also see.
  *   DupeGroup.tokens is the summed size of all copies, DupeGroup.maxTokens the largest copy.
  *   Groups whose largest copy is under 500 tokens are not reported.
@@ -124,6 +131,8 @@ export function analyze(threads, opts = {}) {
   const days = new Map();
   const sessions = new Set();
   const unknownModels = new Map();
+  // Keyed by model id, which is transcript text: a Map, so 'constructor' or '__proto__' are ordinary keys.
+  const costByModel = new Map();
   // Reused per turn: cost by (category, kind) and tokens added by category.
   const turnKinds = new Float64Array(NCAT * 4);
   const turnTok = new Float64Array(NCAT);
@@ -161,7 +170,7 @@ export function analyze(threads, opts = {}) {
       pT = T;
       pOut = r.usage.output || 0;
     }
-    const cpt = ratios.length >= MIN_RATIOS_FOR_OWN_CPT ? Math.min(12, median(ratios)) : fallbackCpt;
+    const cpt = ratios.length >= MIN_RATIOS_FOR_OWN_CPT ? median(ratios) : fallbackCpt;
     const estPerChar = 1 / cpt;
     const ttlSec = writes1h ? 3600 : 300;
 
@@ -180,6 +189,7 @@ export function analyze(threads, opts = {}) {
     const eRebuild = new Float64Array(capacity);
     const eOut = new Float64Array(capacity);
     const eStale = new Float64Array(capacity);
+    const eBooked = new Uint8Array(capacity); // 1 once the entry's size has been counted (first charge in the window)
     const slot = new Int32Array(capacity);
     let nE = 0;
     let n = 0;
@@ -188,12 +198,14 @@ export function analyze(threads, opts = {}) {
     const aggIndex = new Map();
     const sigs = new Map();
     const groups = [];
+    const byModel = new Map(); // model id -> { cost, kinds, tok, n }, the last three per category
 
     // Per-request state read by add().
     let i = 0;
     let req = reqs[0];
     let counted = false;
     let batchStart = 0;
+    let mk = null; // byModel row of the model serving the current request
 
     /** Create a context entry (or merge it into its twin from the same batch). Returns the entry id, -1 if empty. */
     const add = (cat, tool, target, size, sig, toCtx) => {
@@ -206,21 +218,26 @@ export function analyze(threads, opts = {}) {
         aggs.push({ cat: CAT_ID[cat], tool, target, model: req.model, item: null });
       }
       let dupe = -1;
+      let first;
       if (sig) {
-        const first = sigs.get(sig);
-        if (!first) sigs.set(sig, { tokens: size, group: -1 });
+        first = sigs.get(sig);
+        // Copies that context trimming evicted completely are gone: reading the content again is no repeat.
+        if (first && !first.entries.some((x) => eSize[x] > 0)) first = undefined;
+        if (!first) sigs.set(sig, (first = { tokens: size, group: -1, entries: [] }));
         else {
           if (first.group < 0) {
             first.group = groups.length;
             groups.push({ cat: CAT_ID[cat], tool, target, copies: 1, tokens: first.tokens, maxTokens: first.tokens, wastedCost: 0, staleCost: 0, rebuildCost: 0 });
           }
           dupe = first.group;
-          groups[dupe].copies++;
-          groups[dupe].tokens += size;
-          if (size > groups[dupe].maxTokens) groups[dupe].maxTokens = size;
+          // A copy made after the window ended did not exist yet at the cutoff.
+          if (req.ts <= until) {
+            groups[dupe].copies++;
+            groups[dupe].tokens += size;
+            if (size > groups[dupe].maxTokens) groups[dupe].maxTokens = size;
+          }
         }
       }
-      if (counted) turnTok[cat] += size;
       // Small neighbours with the same label from the same batch behave as one entry in every
       // result (same aggregate, same age, never 'heavy'), so keep them as one row.
       if (nE > batchStart && dupe < 0 && size < HEAVY_MIN_TOKENS) {
@@ -229,6 +246,7 @@ export function analyze(threads, opts = {}) {
           eTok[p] += size;
           eSize[p] += size;
           eCount[p]++;
+          if (first) first.entries.push(p);
           return p;
         }
       }
@@ -241,8 +259,17 @@ export function analyze(threads, opts = {}) {
       eSize[e] = size;
       eTs[e] = req.ts;
       eDupe[e] = dupe;
+      if (first) first.entries.push(e);
       if (toCtx) slot[n++] = e;
       return e;
+    };
+
+    /** Count an entry's size once: on the turn and the model of the first request that charges it. */
+    const book = (e) => {
+      eBooked[e] = 1;
+      turnTok[eCat[e]] += eTok[e];
+      mk.tok[eCat[e]] += eTok[e];
+      mk.n[eCat[e]] += eCount[e];
     };
 
     const addItem = (it, size) =>
@@ -337,6 +364,9 @@ export function analyze(threads, opts = {}) {
       const T = promptOf(u);
       const added = req.added ?? [];
       counted = req.ts >= since && req.ts <= until;
+      if (counted && !(mk = byModel.get(req.model))) {
+        byModel.set(req.model, (mk = { cost: 0, kinds: new Float64Array(NCAT * 4), tok: new Float64Array(NCAT), n: new Float64Array(NCAT) }));
+      }
       const turnIdx = req.turn ?? 0;
       if (req.turnTitle) {
         titleTurn = turnIdx;
@@ -393,16 +423,17 @@ export function analyze(threads, opts = {}) {
             if (it.tokens > 0) exact += it.tokens;
             else {
               chars += it.chars || 0;
-              loose++;
+              if (it.cat === 'image') loose++;
             }
           }
           const exactScale = exact > delta ? delta / exact : 1;
           const rest = delta - exact * exactScale;
           const perChar = chars > 0 ? Math.min(rest / chars, MAX_TOKENS_PER_CHAR) : 0;
-          // Items without any size information (images) share the delta equally.
+          // Images have no size information and share the delta equally. Any other item of zero
+          // chars is known to be empty: it gets nothing, the growth it cannot explain is unlogged.
           const each = chars > 0 || loose === 0 ? 0 : rest / loose;
           for (const it of added) {
-            addItem(it, it.tokens > 0 ? it.tokens * exactScale : chars > 0 ? (it.chars || 0) * perChar : each);
+            addItem(it, it.tokens > 0 ? it.tokens * exactScale : chars > 0 ? (it.chars || 0) * perChar : it.cat === 'image' ? each : 0);
           }
           const unlogged = each > 0 ? 0 : rest - chars * perChar;
           if (unlogged > 1e-9) add(C_UNLOGGED, '', '', unlogged, undefined, true);
@@ -436,7 +467,9 @@ export function analyze(threads, opts = {}) {
         pO = price.output / 1e6;
         let pos = 0;
         let rebuilt = 0;
+        let written = 0;
         let extra = 0;
+        const mKinds = mk.kinds;
         for (let k = 0; k < n; k++) {
           const e = slot[k];
           const size = eSize[e];
@@ -453,21 +486,26 @@ export function analyze(threads, opts = {}) {
             eFresh[e] += c;
             reqFresh += c;
             turnKinds[col] += c;
+            mKinds[col] += c;
           } else {
             const c = inRead * pR;
             eCarry[e] += c;
             reqCarry += c;
             turnKinds[col + 1] += c;
+            mKinds[col + 1] += c;
             if (i - eBorn[e] > staleAfter) eStale[e] += c;
             if (after > 0) {
               const c2 = inWrite * pW + inInput * pI;
               eRebuild[e] += c2;
               reqRebuild += c2;
               turnKinds[col + 2] += c2;
+              mKinds[col + 2] += c2;
               rebuilt += after;
+              written += inWrite;
               extra += inWrite * (pW - pR) + inInput * (pI - pR);
             }
           }
+          if (!eBooked[e] && eFresh[e] + eCarry[e] + eRebuild[e] > 0) book(e);
         }
         ctxTokens = pos;
         if (i > 0 && rebuilt > Math.max(2000, 0.1 * prevT)) {
@@ -480,6 +518,7 @@ export function analyze(threads, opts = {}) {
             cause: compaction ? 'compaction' : req.model !== prevModel ? 'model-switch' : gapSec > ttlSec ? 'idle' : 'prefix-change',
             gapSec,
             tokens: rebuilt,
+            written,
             extraCost: Math.max(0, extra),
           });
         }
@@ -519,6 +558,14 @@ export function analyze(threads, opts = {}) {
           eOut[e] += c;
           reqOut += c;
           turnKinds[cat * 4 + 3] += c;
+          mk.kinds[cat * 4 + 3] += c;
+          if (c > 0) {
+            // Parts of one response can share an entry, so each part counts its own size here.
+            eBooked[e] = 1;
+            turnTok[cat] += tok;
+            mk.tok[cat] += tok;
+            mk.n[cat]++;
+          }
         };
         if (thKnown && nTh === 0) emit(C_THINKING, '', '', th);
         for (const p of parts) {
@@ -542,11 +589,12 @@ export function analyze(threads, opts = {}) {
         stat.requests++;
         stat.cost += cost;
         addKinds(stat.costByKind, reqFresh, reqCarry, reqRebuild, reqOut);
-        stat.costByModel[req.model] = (stat.costByModel[req.model] ?? 0) + cost;
+        mk.cost += cost;
         if (T > stat.peakContext) stat.peakContext = T;
         contextSum += T;
-        if (stat.requests === 1) stat.firstTs = req.ts;
-        stat.lastTs = req.ts;
+        // Earliest and latest, not first and last: a transcript is not always in time order.
+        if (stat.requests === 1 || req.ts < stat.firstTs) stat.firstTs = req.ts;
+        if (stat.requests === 1 || req.ts > stat.lastTs) stat.lastTs = req.ts;
         totals.tokens.input += u.input || 0;
         totals.tokens.cacheRead += u.cacheRead || 0;
         totals.tokens.cacheWrite += (u.cacheWrite5m || 0) + (u.cacheWrite1h || 0);
@@ -645,7 +693,7 @@ export function analyze(threads, opts = {}) {
         }
       }
     }
-    for (const g of groups) if (g.wastedCost > 0 && g.maxTokens >= DUPE_MIN_TOKENS) analysis.dupes.push({ project, sessionId, threadId, ...g });
+    for (const g of groups) if (g.copies > 1 && g.wastedCost > 0 && g.maxTokens >= DUPE_MIN_TOKENS) analysis.dupes.push({ project, sessionId, threadId, ...g });
     if (analysis.heavy.length > HEAVY_KEEP * 10) keepHeaviest(analysis.heavy);
 
     stat.avgContext = contextSum / stat.requests;
@@ -658,12 +706,23 @@ export function analyze(threads, opts = {}) {
     if (isSubagent) totals.subagentThreads++;
     if (totals.threads === 1 || stat.firstTs < totals.firstTs) totals.firstTs = stat.firstTs;
     if (totals.threads === 1 || stat.lastTs > totals.lastTs) totals.lastTs = stat.lastTs;
-    for (const model in stat.costByModel) totals.costByModel[model] = (totals.costByModel[model] ?? 0) + stat.costByModel[model];
+    // Object.fromEntries defines own properties, so no model id can reach an inherited one.
+    stat.costByModel = Object.fromEntries([...byModel].map(([model, m]) => [model, m.cost]));
+    stat.byModel = [];
+    for (const [model, m] of byModel) {
+      costByModel.set(model, (costByModel.get(model) ?? 0) + m.cost);
+      for (let c = 0; c < NCAT; c++) {
+        const costByKind = { fresh: m.kinds[c * 4], carry: m.kinds[c * 4 + 1], rebuild: m.kinds[c * 4 + 2], output: m.kinds[c * 4 + 3] };
+        const cost = costByKind.fresh + costByKind.carry + costByKind.rebuild + costByKind.output;
+        if (cost > 0) stat.byModel.push({ model, cat: CAT_ID[c], n: m.n[c], tokens: m.tok[c], cost, costByKind });
+      }
+    }
   }
 
   for (const thread of threads ?? []) walk(thread);
 
   totals.sessions = sessions.size;
+  totals.costByModel = Object.fromEntries(costByModel);
   const prompt = totals.tokens.input + totals.tokens.cacheRead + totals.tokens.cacheWrite;
   totals.cacheHitRate = prompt > 0 ? totals.tokens.cacheRead / prompt : 0;
   keepHeaviest(analysis.heavy);

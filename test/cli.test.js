@@ -5,6 +5,7 @@ import { mkdtemp, readFile, stat, symlink, writeFile, chmod } from 'node:fs/prom
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { redactThreads } from '../src/redact.js';
+import { priceFor } from '../src/pricing.js';
 import { renderSummary, cleanText, fmtMoney, fmtTokens, fmtPct } from '../src/term.js';
 
 test('parseArgs reads flags, values and = form', () => {
@@ -72,7 +73,7 @@ test('redactThreads hides everything the transcript defines, keeps product names
   assert.match(mcp.tool, /^server-\d+$/);
   assert.match(mcp.target, /^mcp-\d+$/);
   assert.match(memory.tool, /^memory-\d+$/);
-  assert.match(out.requests[0].model, /^model-\d+$/, 'a model id without a list price is transcript-defined');
+  assert.ok(!out.requests[0].model.includes('acme') && !out.requests[0].model.includes('internal'), 'an unlisted model id is replaced by the public key it is priced as');
   assert.ok(sub.requests[0].model === 'claude-sonnet-5-5' || /^model-\d+$/.test(sub.requests[0].model), 'a private suffix on a known model id is dropped');
   assert.equal(out.requests[0].outputs[0].target, file.target, 'same path gives the same placeholder');
   assert.equal(out.requests[0].turnTitle, '');
@@ -146,4 +147,14 @@ test('writePrivate replaces a symlink instead of following it and never keeps lo
 
 test('terminal output strips control characters from transcript text', () => {
   assert.equal(cleanText('bad\x1b[2Jname\u0007'), 'bad [2Jname ');
+});
+
+test('redaction never changes what a request costs: a model is replaced by the key it is priced as', () => {
+  for (const id of ['claude-opus-9', 'claude-sonnet-5-5-acme-proxy', 'totally-unknown-model', 'gpt-5.3-codex']) {
+    const t = thread();
+    t.requests[0].model = id;
+    const redacted = redactThreads([t])[0].requests[0].model;
+    const before = priceFor(id), after = priceFor(redacted);
+    for (const k of ['input', 'output', 'cacheRead', 'cacheWrite5m', 'cacheWrite1h']) assert.equal(after[k], before[k], `${id} ${k}`);
+  }
 });

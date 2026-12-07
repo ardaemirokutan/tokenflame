@@ -2,7 +2,7 @@
 // counterfactual. The four avoidable ones (idle-rebuilds, duplicates, heavy-results, stale-context)
 // are kept disjoint so their sum never counts a dollar twice: cache re-writes belong to the rebuild
 // insights, and stale carry already claimed by duplicates or oversized results is not claimed again.
-import { buildTrees, catLabel, targetName } from './trees.js';
+import { buildTrees, catLabel, projectName, targetName } from './trees.js';
 
 const usd = (n) => '$' + n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 const tok = (n) =>
@@ -47,9 +47,9 @@ const HEAVY_FIX = {
 export function buildInsights(analysis, trees = buildTrees(analysis)) {
   const { totals, items, threads } = analysis;
   const total = totals.cost;
-  const cause = trees.find((t) => t.id === 'cause')?.root;
+  const rootOf = (id) => trees.find((t) => t.id === id)?.root;
   const insights = [];
-  const push = (id, savings, title, detail, fix, evidence, focusNames) => {
+  const push = (id, savings, title, detail, fix, evidence, focusNames, tree = 'cause') => {
     const savingsShare = total > 0 ? savings / total : 0;
     const insight = {
       id,
@@ -61,36 +61,67 @@ export function buildInsights(analysis, trees = buildTrees(analysis)) {
       savingsShare,
       evidence: evidence.slice(0, 6),
     };
-    const path = focusNames ? resolve(cause, focusNames) : [];
-    if (path.length) insight.focus = { tree: 'cause', path };
+    const path = focusNames ? resolve(rootOf(tree), focusNames) : [];
+    if (path.length) insight.focus = { tree, path };
     insights.push(insight);
   };
 
-  // Cache rebuilds: the conversation was billed at write/uncached price again.
-  const rebuildInsight = (id, events, noun, counterfactual, fix, extraRows) => {
+  /** Where the session tree shows the session that lost the most to these events: project, then session. */
+  const worstSession = (events) => {
+    const lost = new Map();
+    const key = (r) => r.project + '\u0001' + r.sessionId;
+    let worst = events[0];
+    for (const r of events) {
+      lost.set(key(r), (lost.get(key(r)) ?? 0) + r.extraCost);
+      if (lost.get(key(r)) > lost.get(key(worst))) worst = r;
+    }
+    // A path is made of names and leads to the first node of each name. Where that is another
+    // project, give up; where it is another session, stop at the project.
+    const project = projectName(worst.project);
+    const home = rootOf('session')?.ch?.find((c) => c.n === project);
+    if (!home || (home.d !== undefined && home.d !== worst.project)) return undefined;
+    const node = home.ch?.find((c) => c.d === `session ${worst.sessionId}`);
+    return [project, node && home.ch.find((c) => c.n === node.n) === node ? node.n : undefined];
+  };
+
+  // Cache rebuilds: the conversation was billed at write/uncached price again. The price class is
+  // measured. Why the cache missed is not: with a cache write in the record a cold cache is the
+  // plain reading, without one (RebuildEvent.written === 0, as with Codex) the cause is only inferred.
+  const rebuildInsight = (id, events, noun, why, counterfactual, fix, extraRows, focus) => {
     if (!events.length) return;
     const savings = sum(events, (r) => r.extraCost);
     const tokens = sum(events, (r) => r.tokens);
     const worst = events.reduce((a, b) => (b.extraCost > a.extraCost ? b : a));
+    const dry = events.filter((r) => r.written === 0);
+    const wet = events.length - dry.length;
+    const dryTokens = sum(dry, (r) => r.tokens);
+    const already = 'that were already in the conversation';
     push(
       id,
       savings,
-      `${plural(events.length, noun)} re-wrote ${tok(tokens)} tokens (${usd(savings)})`,
-      `${plural(events.length, 'request')} found the prompt cache cold and paid the write price for ${tok(tokens)} tokens that were already in the conversation. ` +
+      `${plural(events.length, noun)} ${!dry.length ? `re-wrote ${tok(tokens)} tokens` : wet ? `paid again for ${tok(tokens)} tokens` : `re-sent ${tok(tokens)} tokens uncached`} (${usd(savings)})`,
+      (wet ? `${plural(wet, 'request')} found the prompt cache cold and paid the write price for ${tok(tokens - dryTokens)} tokens ${already}. ` : '') +
+        (dry.length
+          ? `${plural(dry.length, 'request')} paid the uncached input price for ${tok(dryTokens)} tokens ${already}. ` +
+            `The logs show no cache write there, so the cause (${why}) is inferred, not measured. `
+          : '') +
         `Estimate: ${counterfactual}, they would have cost ${usd(savings)} less.`,
       fix,
       [
         ...extraRows(events),
-        { label: 'Tokens re-written', value: tok(tokens) },
+        { label: !dry.length ? 'Tokens re-written' : wet ? 'Tokens paid for again' : 'Tokens re-sent uncached', value: tok(tokens) },
         { label: 'Worst single event', value: `${tok(worst.tokens)} tokens after ${gap(worst.gapSec)} (${usd(worst.extraCost)})` },
         { label: 'Sessions affected', value: String(new Set(events.map((r) => r.sessionId)).size) },
       ],
+      focus?.(events),
+      'session',
     );
   };
   rebuildInsight(
     'idle-rebuilds',
     analysis.rebuilds.filter((r) => r.cause === 'idle'),
     'cold-cache resume',
+    'the cache expired during the pause',
     'had these requests arrived while the cache was still warm',
     'Compact or clear before stepping away, or come back within the cache lifetime. A long break is a natural point to start a fresh session.',
     (events) => {
@@ -101,11 +132,13 @@ export function buildInsights(analysis, trees = buildTrees(analysis)) {
         ...(inSubagents ? [{ label: 'Inside subagents (a slow step outlasted the cache)', value: String(inSubagents) }] : []),
       ];
     },
+    worstSession,
   );
   rebuildInsight(
     'prefix-rebuilds',
     analysis.rebuilds.filter((r) => r.cause === 'prefix-change' || r.cause === 'model-switch'),
     'mid-session cache reset',
+    'the model or the start of the prompt changed',
     'had the model and the tool list stayed the same',
     'Avoid switching models or connecting and disconnecting tool servers in the middle of a session; do it at the start, or start a new session.',
     (events) => [
@@ -144,7 +177,7 @@ export function buildInsights(analysis, trees = buildTrees(analysis)) {
       'heavy-results',
       big.savings,
       `${plural(big.n, 'tool result')} over ${tok(big.minTokens)} tokens cost ${usd(big.cost)} (${usd(big.savings)} avoidable)`,
-      `Each of these results entered the context whole and was then re-sent with every later request. ` +
+      `Each of these results entered the context whole and was re-sent with every request while it was in the context. ` +
         `Estimate: had each been trimmed to ${tok(big.trimTo)} tokens, ${usd(big.savings)} would have been saved (duplicate copies and cache re-writes are counted under their own findings).`,
       fixes.join(' '),
       big.top.map((o) => ({
@@ -204,7 +237,8 @@ export function buildInsights(analysis, trees = buildTrees(analysis)) {
       'Disable MCP servers and plugins you are not using and keep instruction files short; every token here is paid again on every request.',
       [
         { label: `Median baseline (${who}s)`, value: tok(median(sizes)) + ' tokens' },
-        { label: 'Largest baseline', value: tok(Math.max(...sizes)) + ' tokens' },
+        // A loop: a long history has more threads than a function call takes arguments.
+        { label: 'Largest baseline', value: tok(sizes.reduce((a, b) => Math.max(a, b), 0)) + ' tokens' },
         { label: 'Lifetime cost', value: usd(cost) },
         { label: 'Share of spend', value: pct(cost / total) },
         { label: 'Instructions & memory cost', value: usd(memory) },
@@ -215,7 +249,7 @@ export function buildInsights(analysis, trees = buildTrees(analysis)) {
 
   if (totals.subagentThreads > 0) {
     const subs = threads.filter((t) => t.isSubagent);
-    const cost = sum(baseline.filter((it) => it.isSubagent), (it) => it.costByKind.fresh + it.costByKind.carry);
+    const cost = costOf(baseline.filter((it) => it.isSubagent)); // every price class, cache re-writes included
     push(
       'subagent-overhead',
       0,

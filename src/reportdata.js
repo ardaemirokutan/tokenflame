@@ -32,7 +32,7 @@ function sessionRows(threads) {
         models: [],
       };
       rows.set(key, row);
-      modelCost.set(row, {});
+      modelCost.set(row, Object.create(null)); // keyed by model id (transcript text): no inherited names
     }
     if (!th.isSubagent || !row.title) row.title = th.title || row.title;
     if (!th.isSubagent) row.project = th.project;

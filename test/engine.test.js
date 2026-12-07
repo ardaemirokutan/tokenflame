@@ -63,6 +63,20 @@ function checkInvariants(threads, opts = {}) {
     assert.equal(sumOf(t.turns, (turn) => turn.requests), t.requests);
     for (const turn of t.turns) near(sumOf(Object.values(turn.costByCat), (v) => v), turn.cost, 'turn categories:');
   }
+  for (const t of a.threads) {
+    // One window rule for entry sizes: an entry's tokens count where the entry is first charged,
+    // so turns, per-model rows and items of a thread agree category by category.
+    const mine = a.items.filter((it) => it.sessionId === t.sessionId && it.threadId === t.threadId);
+    for (const [cat] of CATS) {
+      const inItems = sumOf(mine.filter((it) => it.cat === cat), (it) => it.tokens);
+      near(sumOf(t.turns, (turn) => turn.tokensByCat[cat] ?? 0), inItems, `turn tokens of ${cat}:`);
+      near(sumOf(t.byModel.filter((r) => r.cat === cat), (r) => r.tokens), inItems, `model tokens of ${cat}:`);
+    }
+    assert.equal(sumOf(t.byModel, (r) => r.n), sumOf(mine, (it) => it.n));
+    // Each model is charged what the requests it served cost.
+    for (const model of Object.keys(t.costByModel)) near(sumOf(t.byModel.filter((r) => r.model === model), (r) => r.cost), t.costByModel[model], `rows of ${model}:`);
+    for (const r of t.byModel) near(sumOf(Object.values(r.costByKind), (v) => v), r.cost, 'model row kinds:');
+  }
   for (const it of a.items) {
     near(sumOf(Object.values(it.costByKind), (v) => v), it.cost, 'item kinds:');
     assert.ok(it.staleCost <= it.costByKind.carry * (1 + 1e-9), 'stale cost is part of carry');
@@ -297,6 +311,15 @@ test('uncached input (no cache writes, as with Codex) counts as rebuild at the i
   near(a.totals.costByKind.rebuild, 0.21);
 });
 
+test('a rebuild event states how many of its tokens were billed as cache writes', () => {
+  const written = (third) => run(pausedThread({ gapSec: 1000, third })).rebuilds.map((r) => [r.tokens, r.written]);
+  assert.deepEqual(written({}), [[21_000, 21_000]]);
+  // Context: baseline 20000 | reply 100 | prompt 900 | new reply 100. The first 10000 are written, the rest is uncached input.
+  assert.deepEqual(written({ cacheWrite5m: 10_000, input: 11_100 }), [[21_000, 10_000]]);
+  // No cache write in the record at all (Codex): everything rebuilt was billed as uncached input.
+  assert.deepEqual(written({ cacheWrite5m: 0, input: 21_100 }), [[21_000, 0]]);
+});
+
 function compactedThread(third) {
   return [
     // Prompt of 350 chars = 100 tokens, baseline 29900.
@@ -421,6 +444,37 @@ test('the same content after a compaction is not a duplicate', () => {
   assert.deepEqual(a.dupes, []);
 });
 
+test('content read again after trimming evicted its only copy is not a duplicate', () => {
+  const read = () => item('file', 'Read', CART, 17_500, { sig: '17500:abc' });
+  const thenAgain = (shrunk) =>
+    run([
+      request({ ts: t0, usage: { cacheWrite5m: 10_000 } }),
+      // delta = 5000 tokens: the file.
+      request({ ts: t0 + 1_000, usage: { cacheRead: 10_000, cacheWrite5m: 5_000 }, added: [read()] }),
+      // The context shrinks (too little for a compaction): the oldest entry after the baseline goes first.
+      request({ ts: t0 + 2_000, usage: { cacheRead: shrunk } }),
+      request({ ts: t0 + 3_000, usage: { cacheRead: shrunk, cacheWrite5m: 5_000 }, added: [read()] }),
+    ]);
+  // 15000 -> 10000: all 5000 tokens of the file are gone, so the second read repeats nothing.
+  assert.deepEqual(thenAgain(10_000).dupes, []);
+  // 15000 -> 12000: 2000 tokens of the first copy are still there, the second read is a repeat.
+  assert.deepEqual(thenAgain(12_000).dupes.map((g) => [g.target, g.copies, g.tokens]), [[CART, 2, 10_000]]);
+});
+
+test('copies added after opts.until are not counted in a duplicate group', () => {
+  const read = () => item('file', 'Read', CART, 3_500, { sig: '3500:abc' });
+  const reqs = [request({ ts: t0, usage: { cacheWrite5m: 10_000 } })];
+  // Three copies of 1000 tokens, one second apart.
+  for (let i = 1; i <= 3; i++) reqs.push(request({ ts: t0 + i * 1_000, usage: { cacheRead: 9_000 + i * 1_000, cacheWrite5m: 1_000 }, added: [read()] }));
+  assert.deepEqual(run(reqs).dupes.map((g) => [g.copies, g.tokens, g.maxTokens]), [[3, 3_000, 1_000]]);
+  // The window ends between the second and the third copy: two copies existed by then.
+  const cut = run(reqs, { until: t0 + 2_500 });
+  assert.deepEqual(cut.dupes.map((g) => [g.copies, g.tokens, g.maxTokens]), [[2, 2_000, 1_000]]);
+  near(cut.dupes[0].wastedCost, 1_000 * 12.5e-6);
+  // It ends before the second copy: nothing was repeated yet.
+  assert.deepEqual(run(reqs, { until: t0 + 1_500 }).dupes, []);
+});
+
 test('repeated content is a duplicate group only when one copy is at least 500 tokens', () => {
   // An Edit confirmation (40 chars) and a test log arrive together, twice. `scale` is the tokens
   // per char the two deltas measure: delta = (40 + logChars) x scale.
@@ -543,6 +597,18 @@ test('items without any size share the delta equally', () => {
   near(find(a, 'image', 'paste', 'b.png').tokens, 1_500);
 });
 
+test('an empty tool result takes no tokens; growth it cannot explain is unlogged', () => {
+  // A Bash result of zero characters next to a delta of 3900 tokens: the result is known to be empty.
+  const a = run([baselineOnly(), request({ ts: t0 + 1_000, usage: { cacheRead: 5_000, cacheWrite5m: 3_900 }, added: [item('shell', 'Bash', 'true', 0)] })]);
+  assert.equal(find(a, 'shell'), undefined);
+  near(find(a, 'unlogged').tokens, 3_900);
+  // Next to an image (no size information) the image takes the delta, the empty result still nothing.
+  const b = run([baselineOnly(), request({ ts: t0 + 1_000, usage: { cacheRead: 5_000, cacheWrite5m: 3_900 }, added: [item('shell', 'Bash', 'true', 0), item('image', 'paste', 'a.png', 0)] })]);
+  assert.equal(find(b, 'shell'), undefined);
+  near(find(b, 'image').tokens, 3_900);
+  assert.equal(find(b, 'unlogged'), undefined);
+});
+
 test('request 0: logged items larger than the prompt are scaled to fit, baseline 0', () => {
   // 7000 chars would be 2000 tokens, but the whole prompt is 500.
   const a = run([request({ ts: t0, usage: { cacheWrite5m: 500 }, added: [item('memory', 'CLAUDE.md', '/home/dev/acme-shop/CLAUDE.md', 7_000)] })]);
@@ -561,6 +627,15 @@ test('request 0 uses the thread\'s own chars-per-token ratio once five deltas ar
   near(run(build(5)).threads[0].baselineTokens, 10_000 - 5_000 / 5);
   near(run(build(4)).threads[0].baselineTokens, 10_000 - 5_000 / 3.5, 'four deltas are not enough: default 3.5');
   near(run(build(4), { cpt: 4 }).threads[0].baselineTokens, 10_000 - 5_000 / 4, 'opts.cpt replaces the default');
+});
+
+test('the measured chars-per-token ratio is used as measured, however sparse the text', () => {
+  // Five later deltas of 100 tokens for 2000 chars: 20 chars per token, so a 200-char first item is 10 tokens.
+  const reqs = [request({ ts: t0, usage: { cacheWrite5m: 10_000 }, added: [item('memory', 'CLAUDE.md', '/home/dev/acme-shop/CLAUDE.md', 200)] })];
+  for (let i = 1; i <= 5; i++) reqs.push(request({ ts: t0 + i * 1_000, usage: { cacheRead: 10_000 + (i - 1) * 100, cacheWrite5m: 100 }, added: [item('shell', 'Bash', 'npm test', 2_000)] }));
+  const a = run(reqs);
+  near(find(a, 'memory').tokens, 10);
+  near(a.threads[0].baselineTokens, 9_990);
 });
 
 test('worked example: the measured ratio is the median of the later deltas, dense deltas left out', () => {
@@ -704,6 +779,37 @@ test('small neighbours with the same label are kept as one entry without changin
   assert.equal(hook.n, 2);
   near(hook.tokens, 200);
   near(hook.cost, 200 * 12.5e-6 + 200 * 1e-6);
+});
+
+test('a model or a category named like an inherited property is counted like any other', () => {
+  // Per thread: 1000 x 10e-6, then 1000 x 1e-6 + 350 x 10e-6 for an item of 1225 chars (350 tokens).
+  const reqs = (model) => [
+    request({ ts: t0, model, usage: { input: 1_000 } }),
+    request({ ts: t0 + 1_000, model, usage: { cacheRead: 1_000, input: 350 }, added: [item('constructor', 'toString', '__proto__', 1_225)] }),
+  ];
+  const models = ['__proto__', 'constructor', 'test-model'];
+  const a = analyze(models.map((model) => thread({ sessionId: 'session-' + model, requests: reqs(model) })), { prices: TEST_PRICES });
+  assert.deepEqual(Object.keys(a.totals.costByModel).sort(), models);
+  for (const model of models) near(a.totals.costByModel[model], 0.0145, `${model}:`);
+  near(a.totals.cost, 3 * 0.0145);
+  for (const [k, t] of a.threads.entries()) {
+    assert.deepEqual(Object.keys(t.costByModel), [models[k]]);
+    near(t.costByModel[models[k]], 0.0145);
+  }
+  assert.deepEqual(JSON.parse(JSON.stringify(a.totals.costByModel)), a.totals.costByModel, 'the JSON output keeps every model');
+  assert.deepEqual(a.warnings, ["unknown model '__proto__' priced as test-model", "unknown model 'constructor' priced as test-model"]);
+  // The category is unknown, so the item is filed under other; tool and target are kept as text.
+  const odd = a.items.filter((it) => it.tool === 'toString');
+  assert.deepEqual(odd.map((it) => [it.cat, it.target, it.model]), models.map((model) => ['other', '__proto__', model]));
+  for (const it of odd) near(it.tokens, 350);
+  near(a.totals.costByCat.other, 3 * 0.0035);
+});
+
+test('first and last timestamps are the earliest and latest request, whatever the file order', () => {
+  // Logged in the order 12:01, 12:00.
+  const a = run([request({ ts: t0 + 60_000, usage: { input: 1_000 } }), request({ ts: t0, usage: { cacheRead: 1_000, input: 10 } })]);
+  assert.deepEqual([a.threads[0].firstTs, a.threads[0].lastTs], [t0, t0 + 60_000]);
+  assert.deepEqual([a.totals.firstTs, a.totals.lastTs], [t0, t0 + 60_000]);
 });
 
 test('unknown models are priced as their fallback and reported once', () => {

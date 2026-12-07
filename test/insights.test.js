@@ -162,11 +162,129 @@ test('focus paths point at real nodes of the cause tree', () => {
   assert.deepEqual(byId(insights, 'stale-context').focus, { tree: 'cause', path: ['File reads & edits'] });
   assert.deepEqual(byId(insights, 'baseline').focus, { tree: 'cause', path: ['System prompt & tool definitions'] });
   assert.deepEqual(byId(insights, 'thinking').focus, { tree: 'cause', path: ['Model thinking'] });
-  assert.equal(byId(insights, 'idle-rebuilds').focus, undefined, 'a rebuild is a price class, not a node');
+  assert.equal(byId(insights, 'prefix-rebuilds').focus, undefined, 'a rebuild is a price class, not a node of the cause tree');
 
   // A target that is not in the tree (folded away) shortens the path instead of breaking it.
   a.oversized.top[0].target = 'npm run lint';
   assert.deepEqual(byId(buildInsights(a), 'heavy-results').focus.path, ['Shell output', 'Bash']);
+});
+
+test('idle rebuilds focus on the session that lost the most to them, as the session tree names it', () => {
+  // Idle rebuilds in sample(): session s1 lost 4 + 3, session s2 lost 5.
+  const a = sample();
+  a.threads[1].title = 'Write the changelog';
+  const focusOf = (analysis) => {
+    const trees = buildTrees(analysis);
+    const { focus } = byId(buildInsights(analysis, trees), 'idle-rebuilds');
+    if (!focus) return focus;
+    // Every name of the path is a node of the tree it points into.
+    let node = trees.find((t) => t.id === focus.tree).root;
+    for (const name of focus.path) node = node.ch.find((c) => c.n === name) ?? assert.fail(`no node '${name}'`);
+    return { ...focus, d: node.d };
+  };
+  assert.deepEqual(focusOf(a), { tree: 'session', path: ['dev/acme-shop', 'Fix the checkout total · 2026-11-02'], d: 'session s1' });
+
+  // One event makes s2 the larger loser: 5 + 3 against 4 + 3.
+  a.rebuilds.push(mkRebuild('idle', 900, 100_000, 3, 's2'));
+  assert.deepEqual(focusOf(a), { tree: 'session', path: ['dev/acme-shop', 'Write the changelog · 2026-11-02'], d: 'session s2' });
+
+  // Two sessions of one project with the same title and day share a name. The path can only say
+  // which one when the wanted session comes first; otherwise it stops at the project.
+  a.threads[1].title = a.threads[0].title;
+  assert.deepEqual(focusOf(a), { tree: 'session', path: ['dev/acme-shop'], d: '/home/dev/acme-shop' });
+
+  // Events of a session the tree does not show (no thread in the window) give no focus at all.
+  const gone = sample();
+  gone.rebuilds = [mkRebuild('idle', 600, 400_000, 4, 's9')];
+  gone.rebuilds[0].project = '/home/dev/acme-docs';
+  assert.equal(focusOf(gone), undefined);
+
+  // Two projects that shorten to the same name: the path leads to the first one, so there is a
+  // focus only when the session lives there.
+  const twins = sample();
+  twins.threads[1].project = '/home/old/dev/acme-shop';
+  twins.rebuilds = [mkRebuild('idle', 600, 400_000, 4, 's2')];
+  twins.rebuilds[0].project = '/home/old/dev/acme-shop';
+  assert.equal(focusOf(twins), undefined);
+  twins.rebuilds[0] = mkRebuild('idle', 600, 400_000, 4, 's1');
+  assert.deepEqual(focusOf(twins), { tree: 'session', path: ['dev/acme-shop', 'Fix the checkout total · 2026-11-02'], d: 'session s1' });
+});
+
+test('rebuild findings name the price class that was measured, and call the cause inferred without a cache write', () => {
+  // Hand-built events carry no `written`: the engine's default reading, cache writes.
+  const plain = byId(buildInsights(sample()), 'idle-rebuilds');
+  assert.equal(plain.title, '3 cold-cache resumes re-wrote 1.2M tokens ($12.00)');
+  assert.match(plain.detail, /^3 requests found the prompt cache cold and paid the write price for 1\.2M tokens that were already in the conversation\. Estimate: /);
+  assert.doesNotMatch(plain.detail, /inferred|uncached/);
+  assert.equal(row(plain, 'Tokens re-written'), '1.2M');
+
+  // A Codex record has no cache write: the tokens were billed as uncached input, nothing was written.
+  const codex = sample();
+  for (const r of codex.rebuilds) r.written = 0;
+  const idle = byId(buildInsights(codex), 'idle-rebuilds');
+  assert.equal(idle.title, '3 cold-cache resumes re-sent 1.2M tokens uncached ($12.00)');
+  assert.match(idle.detail, /^3 requests paid the uncached input price for 1\.2M tokens that were already in the conversation\. The logs show no cache write there, so the cause \(the cache expired during the pause\) is inferred, not measured\. Estimate: /);
+  assert.doesNotMatch(idle.title + idle.detail + JSON.stringify(idle.evidence), /re-wr|write price|found the prompt cache cold/);
+  assert.equal(row(idle, 'Tokens re-sent uncached'), '1.2M');
+  const prefix = byId(buildInsights(codex), 'prefix-rebuilds');
+  assert.equal(prefix.title, '2 mid-session cache resets re-sent 250k tokens uncached ($3.50)');
+  assert.match(prefix.detail, /so the cause \(the model or the start of the prompt changed\) is inferred, not measured\./);
+
+  // Mixed: the two classes are told apart, 400k tokens without a cache write and 800k with one.
+  const mixed = sample();
+  mixed.rebuilds[0].written = 0;
+  const both = byId(buildInsights(mixed), 'idle-rebuilds');
+  assert.equal(both.title, '3 cold-cache resumes paid again for 1.2M tokens ($12.00)');
+  assert.match(both.detail, /^2 requests found the prompt cache cold and paid the write price for 800k tokens that were already in the conversation\. 1 request paid the uncached input price for 400k tokens that were already in the conversation\. The logs show no cache write there, so the cause \(the cache expired during the pause\) is inferred, not measured\. Estimate: /);
+  assert.equal(row(both, 'Tokens paid for again'), '1.2M');
+});
+
+test('end to end: a rebuild without any cache write (Codex) is worded as uncached input', () => {
+  // The idle thread of engine.test.js with the third request billed as plain input: extra 21000 x 9e-6.
+  const a = analyze(
+    [
+      thread({
+        source: 'codex',
+        requests: [
+          request({ ts: t0, usage: { input: 20_000, output: 100 }, outputs: [part('text', 10)] }),
+          request({ ts: t0 + 60_000, usage: { cacheRead: 20_000, input: 1_000, output: 100 }, added: [item('user', 'prompt', '', 3_150)], outputs: [part('text', 10)] }),
+          request({ ts: t0 + 1_060_000, usage: { input: 21_100 } }),
+        ],
+      }),
+    ],
+    { prices: TEST_PRICES },
+  );
+  const [top] = buildInsights(a);
+  assert.equal(top.title, '1 cold-cache resume re-sent 21.0k tokens uncached ($0.19)');
+  near(top.savings, 0.189);
+  assert.match(top.detail, /^1 request paid the uncached input price for 21\.0k tokens .* is inferred, not measured\./);
+});
+
+test('oversized results: carried while they were in the context, not with every later request', () => {
+  const heavy = byId(buildInsights(sample()), 'heavy-results');
+  assert.match(heavy.detail, /^Each of these results entered the context whole and was re-sent with every request while it was in the context\. Estimate: /);
+  assert.doesNotMatch(heavy.detail, /every later request/);
+});
+
+test('subagent baseline cost counts every price class, cache re-writes included', () => {
+  const a = sample();
+  // The subagent baseline is written again after a pause: 0.25 on top of 0.5 fresh and 1 carried.
+  a.items[2].costByKind.rebuild = 0.25;
+  a.items[2].cost += 0.25;
+  const sub = byId(buildInsights(a), 'subagent-overhead');
+  assert.equal(row(sub, 'Baseline cost in subagents'), '$1.75');
+  assert.equal(sub.title, '1 subagent run paid $1.75 to load their own system prompt and tools');
+  assert.equal(row(sub, 'Share of spend'), '1.8%');
+});
+
+test('the largest baseline is found in a history of 300000 threads', () => {
+  // Spreading that many sizes into Math.max() overflows the call stack.
+  const a = sample();
+  a.threads = Array.from({ length: 300_000 }, (_, i) => mkThread({ sessionId: 's' + i, baselineTokens: i === 123_456 ? 45_000 : 20_000, requests: 1 }));
+  a.rebuilds = [];
+  const baseline = byId(buildInsights(a, buildTrees(sample())), 'baseline');
+  assert.equal(row(baseline, 'Largest baseline'), '45.0k tokens');
+  assert.equal(row(baseline, 'Median baseline (main sessions)'), '20.0k tokens');
 });
 
 test('nothing to report means no insight', () => {
@@ -336,6 +454,23 @@ test('report data: one row per session, most expensive first', () => {
   assert.deepEqual([rd.sessions[1].title, rd.sessions[1].source, rd.sessions[1].subagents, rd.sessions[1].models], ['Write the changelog', 'codex', 0, ['test-model']]);
 });
 
+test('report data: models named like inherited properties get their row, their tree node and survive JSON', () => {
+  const models = ['__proto__', 'constructor', 'test-model'];
+  // 3000, 2000 and 1000 input tokens, all priced as test-model (10e-6 per token).
+  const reqs = models.map((model, k) => request({ ts: t0 + k * 1_000, model, usage: { input: (3 - k) * 1_000 } }));
+  const rd = buildReportData(analyze([thread({ requests: reqs })], { prices: TEST_PRICES }));
+  assert.deepEqual(rd.sessions[0].models, models, 'most expensive first');
+  const json = JSON.parse(JSON.stringify(rd));
+  assert.deepEqual(json, rd);
+  assert.deepEqual(Object.keys(json.totals.costByModel), models);
+  const tree = rd.trees.find((t) => t.id === 'model').root;
+  assert.deepEqual(tree.ch.map((c) => c.n), models);
+  for (const [k, model] of models.entries()) {
+    near(json.totals.costByModel[model], (3 - k) * 0.01, `${model} in totals:`);
+    near(tree.ch[k].v, (3 - k) * 0.01, `${model} in the model tree:`);
+  }
+});
+
 test('a session with subagent threads only (a Codex review run) gets a row, a tree node and fitting words', () => {
   // The parent of a Codex review logs no usage, so the session arrives as subagent threads alone.
   const sub = (o) => thread({ source: 'codex', project: '/home/dev/acme-api', sessionId: 'review-1', isSubagent: true, ...o });
@@ -377,6 +512,7 @@ test('a session with subagent threads only (a Codex review run) gets a row, a tr
 });
 
 test('report data from randomised threads is complete, consistent and plain JSON', () => {
+  let idleFocus = 0;
   for (let seed = 1; seed <= 8; seed++) {
     const a = analyze(randomThreads(seed, 16));
     const rd = buildReportData(a, { version: '0.1.0', generatedAt: '2026-12-07T00:00:00.000Z' });
@@ -399,10 +535,12 @@ test('report data from randomised threads is complete, consistent and plain JSON
       assert.ok(i.evidence.length <= 6);
       assert.doesNotMatch(i.title + i.detail + i.evidence.map((e) => e.value).join(' '), /NaN|undefined|Infinity/);
       if (i.focus) {
-        assert.equal(i.focus.tree, 'cause');
-        let node = cause;
+        assert.equal(i.focus.tree, i.id === 'idle-rebuilds' ? 'session' : 'cause');
+        assert.ok(i.focus.path.length > 0);
+        let node = i.focus.tree === 'cause' ? cause : rd.trees[1].root;
         for (const name of i.focus.path) node = node.ch.find((c) => c.n === name) ?? assert.fail(`${i.id}: no node '${name}'`);
       }
+      if (i.id === 'idle-rebuilds') idleFocus += i.focus?.path.length === 2 ? 1 : 0;
     }
 
     near(rd.sessions.reduce((s, r) => s + r.cost, 0), a.totals.cost, 'sessions:');
@@ -414,6 +552,7 @@ test('report data from randomised threads is complete, consistent and plain JSON
     assert.equal(rd.limits, a.limits);
     assert.deepEqual(rd.warnings, a.warnings);
   }
+  assert.ok(idleFocus >= 4, `the idle finding pointed at a session node in only ${idleFocus} of 8 reports`);
 });
 
 test('the session list stops at 200 rows', () => {

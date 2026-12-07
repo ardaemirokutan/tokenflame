@@ -48,7 +48,74 @@ test('three trees; parents are the sums of their children on randomised data', (
     near(trees[0].root.t, itemTokens);
     near(trees[2].root.t, itemTokens);
     assert.equal(trees[0].root.x, a.items.reduce((s, it) => s + it.n, 0));
+    checkModels(a, trees[2].root);
   }
+});
+
+/** Each model's subtree is what the requests that model served cost. */
+function checkModels(a, root) {
+  const models = Object.keys(a.totals.costByModel);
+  assert.deepEqual(names(root).sort(), models.slice().sort());
+  for (const model of models) near(at(root, model).v, a.totals.costByModel[model], `subtree of ${model}:`);
+}
+
+test('inside a time window the three trees agree on tokens, and every model subtree on its cost', () => {
+  let switches = 0;
+  for (let seed = 201; seed <= 210; seed++) {
+    const threads = randomThreads(seed, 8);
+    switches += threads.reduce((s, th) => s + th.requests.filter((r, i) => i > 0 && r.model !== th.requests[i - 1].model).length, 0);
+    const stamps = threads.flatMap((t) => t.requests.map((r) => r.ts)).sort((a, b) => a - b);
+    const mid = stamps[stamps.length >> 1];
+    for (const opts of [{ since: mid }, { until: mid - 1 }, { since: stamps[stamps.length >> 2], until: mid }]) {
+      const a = analyze(threads, opts);
+      const [cause, session, model] = buildTrees(a).map((t) => t.root);
+      const itemTokens = a.items.reduce((s, it) => s + it.tokens, 0);
+      for (const root of [cause, session, model]) {
+        checkNode(root);
+        near(root.v, a.totals.cost);
+        near(root.t, itemTokens, 'tokens:');
+      }
+      assert.equal(model.x, cause.x);
+      checkModels(a, model);
+    }
+  }
+  assert.ok(switches > 20, `only ${switches} model switches exercised`);
+});
+
+test('worked example: a window that holds only carried context shows its tokens in all three trees', () => {
+  // 100 tokens enter before the window. The one request inside it reads them from the cache: 100 x 1e-6.
+  const reqs = [request({ ts: t0, usage: { cacheWrite5m: 100 } }), request({ ts: t0 + 10_000, usage: { cacheRead: 100 } })];
+  const a = analyze([thread({ requests: reqs })], { prices: TEST_PRICES, since: t0 + 5_000 });
+  const roots = buildTrees(a).map((t) => t.root);
+  assert.deepEqual(roots.map((r) => r.t), [100, 100, 100]);
+  for (const r of roots) near(r.v, 0.0001);
+});
+
+test('worked example: a thread that switches model charges each model for its own requests', () => {
+  const a = analyze(
+    [
+      thread({
+        requests: [
+          // test-model writes a 10000-token baseline: 10000 x 12.5e-6 = 0.125.
+          request({ ts: t0, usage: { cacheWrite5m: 10_000 } }),
+          // other-model reads it (10000 x 2e-6 = 0.02) and writes a 400-token result (400 x 25e-6 = 0.01).
+          request({ ts: t0 + 1_000, model: 'other-model', usage: { cacheRead: 10_000, cacheWrite5m: 400 }, added: [item('shell', 'Bash', 'npm test', 1_400)] }),
+        ],
+      }),
+    ],
+    { prices: TEST_PRICES },
+  );
+  const model = buildTrees(a)[2].root;
+  checkNode(model);
+  checkModels(a, model);
+  near(at(model, 'test-model').v, 0.125);
+  near(at(model, 'other-model').v, 0.03);
+  // The baseline was added under test-model; carrying it is paid by the model that carried it.
+  const carried = at(model, 'other-model', 'main', 'System prompt & tool definitions');
+  near(carried.k.carry, 0.02);
+  assert.deepEqual([carried.t, carried.x], [0, undefined], 'its size is counted once, where it was first sent');
+  near(at(model, 'test-model', 'main', 'System prompt & tool definitions').t, 10_000);
+  near(at(model, 'other-model', 'main', 'Shell output').k.fresh, 0.01);
 });
 
 test('an empty analysis gives three bare roots', () => {

@@ -617,6 +617,13 @@
   }
 
   // ---- rate limit ----------------------------------------------------------------------------
+  // The secondary window is not always a week. A limit point carries no window length today
+  // (docs/DATA-MODEL.md section 5); when one does, the window is named by it.
+  function longWindow(p) {
+    const m = p && p.secondaryWindowMin;
+    if (!Number.isFinite(m) || m <= 0) return 'long window';
+    return (m % 1440 === 0 ? m / 1440 + '-day' : m % 60 === 0 ? m / 60 + '-hour' : m + '-minute') + ' window';
+  }
   function renderLimits() {
     const pts = (Array.isArray(D.limits) ? D.limits : []).filter((p) => p && Number.isFinite(p.ts) && Number.isFinite(p.primaryPct)).sort((a, b) => a.ts - b.ts);
     $('limits-block').hidden = pts.length < 2;
@@ -640,9 +647,10 @@
     const legend = [];
     [...new Set(pts.map((p) => str(p.source)))].forEach((source, si) => {
       const mine = pts.filter((p) => str(p.source) === source);
-      for (const [key, n, label] of [['primaryPct', 1, 'short window'], ['secondaryPct', 2, 'weekly window']]) {
+      for (const [key, n] of [['primaryPct', 1], ['secondaryPct', 2]]) {
         const seg = mine.filter((p) => Number.isFinite(p[key]));
         if (seg.length < 2) continue;
+        const label = n === 1 ? 'short window' : longWindow(seg[seg.length - 1]);
         const line = svg('polyline', { class: `ln-line ln-${n}`, points: seg.map((p) => `${X(p.ts).toFixed(1)},${Y(p[key]).toFixed(1)}`).join(' ') });
         if (si) line.setAttribute('stroke-dasharray', '5 4');
         s.append(line);
@@ -659,7 +667,7 @@
       cursor.setAttribute('x2', X(p.ts));
       cursor.setAttribute('visibility', 'visible');
       const rows = [['Short window', pct(p.primaryPct / 100)]];
-      if (Number.isFinite(p.secondaryPct)) rows.push(['Weekly window', pct(p.secondaryPct / 100)]);
+      if (Number.isFinite(p.secondaryPct)) rows.push([longWindow(p).replace(/^l/, 'L'), pct(p.secondaryPct / 100)]);
       showTip([el('h4', { text: `${date(dTime, p.ts)}, ${SOURCES[p.source] || str(p.source)}` }), dl(rows)], e.clientX, e.clientY);
     });
     s.addEventListener('pointerleave', () => { cursor.setAttribute('visibility', 'hidden'); hideTip(); });

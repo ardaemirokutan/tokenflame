@@ -140,9 +140,14 @@ const FAMILIES = [
 ];
 const DEFAULT_MODEL = 'claude-sonnet-5-5';
 
-// A prefix only counts when what follows is decoration (date stamp, '[1m]', '@date', '-v1:0', '-latest'),
-// not another version number or size: 'claude-opus-4-9' is not Opus 4, 'gpt-5.5-mini' is not gpt-5.5.
-const OTHER_MODEL = /^-\d{1,2}(?!\d)|(^|-)(mini|nano|pro)(-|$)/;
+// A table key prices an id only when nothing but decoration follows it, in any number and order:
+//   -20250929  -2025-08-07  @20251101   date stamps
+//   -latest  -preview                   release aliases
+//   -v1  :0                             provider version tags (Bedrock writes '-v1:0')
+//   [1m]                                context-window tag
+// Anything else is another model: 'claude-opus-4-9' is not Opus 4, 'gpt-5.5-mini' is not gpt-5.5,
+// 'gpt-5.4-codex-unlisted' is not gpt-5.4. Such an id is priced by its family and reported as unknown.
+const DECORATION = /^(?:[-@]\d{8}|-\d{4}-\d\d-\d\d|-latest|-preview|-v\d+|:\d+|\[\w+\])*$/;
 
 const resolved = new Map();
 
@@ -156,9 +161,7 @@ function resolve(model, table) {
   const id = /(claude|gpt|codex|\bo\d)[^\s/]*/.exec(lower)?.[0] ?? lower;
   let key = '';
   for (const k of Object.keys(table)) {
-    if (k.length <= key.length || !id.startsWith(k)) continue;
-    const rest = id.slice(k.length);
-    if (rest === '' || (/^[-@[:]/.test(rest) && !OTHER_MODEL.test(rest))) key = k;
+    if (k.length > key.length && id.startsWith(k) && DECORATION.test(id.slice(k.length))) key = k;
   }
   let out;
   if (key) out = { key, known: true };

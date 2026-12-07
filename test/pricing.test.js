@@ -131,6 +131,40 @@ test('unknown ids fall back to their family, then to a default, and say so', () 
   assert.equal(priceFor(undefined).known, false);
 });
 
+test('a table key followed by an unrecognised suffix is a different model: priced by family, reported unknown', () => {
+  const cases = {
+    'gpt-5.4-codex-unlisted': 'gpt-5.3-codex', // not gpt-5.4 with decoration
+    'gpt-5.4-unlisted': 'gpt-6.2-sol',
+    'claude-opus-5-5-turbo': 'claude-opus-5-5',
+    'claude-haiku-4-5-20251001-custom': 'claude-haiku-5-5',
+    'claude-sonnet-4-5-202509': 'claude-sonnet-5-5', // not a whole date stamp
+    'o3-deep-research': 'o3',
+  };
+  for (const [model, key] of Object.entries(cases)) {
+    const p = priceFor(model);
+    assert.equal(p.known, false, model);
+    assert.equal(p.pricedAs, key, model);
+  }
+});
+
+test('date stamps, release aliases, version tags and context tags after a table key stay known', () => {
+  const cases = {
+    'claude-sonnet-4-5-20250929': 'claude-sonnet-4-5',
+    'claude-sonnet-4-5-latest': 'claude-sonnet-4-5',
+    'claude-sonnet-4-5[1m]': 'claude-sonnet-4-5',
+    'claude-sonnet-4-5-20250929[1m]': 'claude-sonnet-4-5',
+    'claude-sonnet-4-5@20250929': 'claude-sonnet-4-5',
+    'anthropic.claude-sonnet-4-5-20250929-v1:0': 'claude-sonnet-4-5',
+    'gpt-4o-2024-08-06': 'gpt-4o',
+    'o1-preview-2024-09-12': 'o1',
+  };
+  for (const [model, key] of Object.entries(cases)) {
+    const p = priceFor(model);
+    assert.equal(p.known, true, model);
+    assert.equal(p.pricedAs, key, model);
+  }
+});
+
 test('a custom table can replace the built-in one', () => {
   const table = { 'test-model': { input: 10, output: 50, cacheRead: 1, cacheWrite5m: 12.5, cacheWrite1h: 20 } };
   assert.deepEqual(priceFor('test-model-20260101', 0, table), { ...table['test-model'], known: true, pricedAs: 'test-model' });

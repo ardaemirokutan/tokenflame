@@ -55,11 +55,12 @@ export function redactThreads(threads) {
     }
     return num(cat, text);
   };
-  // Prices match by prefix, so a known id can still carry a private suffix. Keep only the
-  // public table key it resolved to (same price), never the logged string itself.
+  // Never keep the logged model string: prices match by prefix, so even a known id can carry a
+  // private suffix. Replace it with the public table key it is priced as, which keeps every
+  // total identical with and without --redact.
   const model = (id) => {
-    const p = priceFor(id);
-    return p.known && Object.hasOwn(PRICES, p.pricedAs) ? p.pricedAs : num('model', id);
+    const key = priceFor(id).pricedAs;
+    return Object.hasOwn(PRICES, key) ? key : num('model', id);
   };
 
   return threads.map((th) => ({

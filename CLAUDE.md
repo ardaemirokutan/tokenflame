@@ -2,6 +2,7 @@
 Flame graph of where an AI coding agent's tokens went (Claude Code, Codex CLI). Public open-source repo.
 
 - Commands: `npm test` (node --test), `node bin/tokenflame.js --demo --no-open --out /tmp/tf.html`.
+- After changing the report, the engine or the demo data: `node scripts/qa-report.js /tmp/tf.html` (headless browser QA), then refresh the published visuals with `node scripts/record-demo.js /tmp/tf.html docs/assets` and `node bin/tokenflame.js --demo --no-open --out docs/index.html && chmod 644 docs/index.html`. Playwright is a global dev tool, not a dependency.
 - Contract between modules: `docs/DATA-MODEL.md`. Read it before touching parsers, engine or report. Change the contract only together with every module that uses it.
 - Layout: `src/parsers/` (transcripts -> Thread[]), `src/engine.js` (attribution), `src/trees.js`, `src/insights.js`, `src/reportdata.js`, `src/report.js` + `src/report/` (single-file HTML), `src/cli.js`, `scripts/` (dev only), `demo/` (synthetic data).
 - Hard rules:
