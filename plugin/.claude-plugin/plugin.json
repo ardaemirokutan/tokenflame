@@ -1,6 +1,6 @@
 {
   "name": "tokenflame",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Find out why your Claude Code or Codex limit ran out: Claude runs tokenflame on the transcripts on your disk, explains where the tokens went and offers fixes.",
   "author": {
     "name": "ardaemirokutan",
@@ -9,6 +9,9 @@
   "repository": "https://github.com/ardaemirokutan/tokenflame",
   "license": "MIT",
   "network": {
-    "hosts": []
+    "hosts": [
+      "github.com",
+      "codeload.github.com"
+    ]
   }
 }

@@ -1,16 +1,39 @@
 {
   "name": "tokenflame",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A flame graph of where your AI coding agent's tokens went. Find out why your Claude Code / Codex limit ran out.",
   "type": "module",
-  "bin": { "tokenflame": "bin/tokenflame.js" },
-  "files": ["bin", "src", "demo", "README.md", "LICENSE"],
+  "bin": {
+    "tokenflame": "bin/tokenflame.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "demo",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "test": "node --test",
     "demo": "node bin/tokenflame.js --demo"
   },
-  "engines": { "node": ">=20" },
-  "keywords": ["claude-code", "codex", "tokens", "flamegraph", "usage", "cost", "ai-agents", "context-window", "prompt-caching"],
-  "repository": { "type": "git", "url": "git+https://github.com/ardaemirokutan/tokenflame.git" },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "claude-code",
+    "codex",
+    "tokens",
+    "flamegraph",
+    "usage",
+    "cost",
+    "ai-agents",
+    "context-window",
+    "prompt-caching"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ardaemirokutan/tokenflame.git"
+  },
   "license": "MIT"
 }

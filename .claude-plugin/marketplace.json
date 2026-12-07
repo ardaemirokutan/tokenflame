@@ -8,7 +8,7 @@
   "plugins": [
     {
       "name": "tokenflame",
-      "source": "./",
+      "source": "./plugin",
       "description": "Ask why your limit ran out. Claude runs tokenflame locally, explains where the tokens went and offers fixes."
     }
   ]
