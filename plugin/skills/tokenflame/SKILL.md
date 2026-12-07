@@ -2,7 +2,7 @@
 name: tokenflame
 description: Find out why a Claude Code or Codex usage limit ran out and where the tokens went. Use when the user asks why their usage limit or quota ran out, where their tokens went, what is filling the context window, why Claude Code is so expensive this week, or how to make sessions cheaper. Runs the local tokenflame analyzer on the transcripts on disk, explains the biggest costs in plain language and offers concrete fixes.
 argument-hint: "[period such as 30d, or a project name]"
-allowed-tools: Bash(npx -y github:ardaemirokutan/tokenflame#v0.4.0 --findings*)
+allowed-tools: Bash(npx -y github:ardaemirokutan/tokenflame#v0.4.1 --findings*)
 ---
 
 # tokenflame
@@ -16,7 +16,7 @@ The user's request, if they typed one: $ARGUMENTS
 ## 1. Run the analysis
 
 ```
-npx -y github:ardaemirokutan/tokenflame#v0.4.0 --findings
+npx -y github:ardaemirokutan/tokenflame#v0.4.1 --findings
 ```
 
 - Keep `--findings` first. Add the flags below after it.

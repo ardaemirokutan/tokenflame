@@ -1,6 +1,6 @@
 {
   "name": "tokenflame",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Find out why your Claude Code or Codex limit ran out: Claude runs tokenflame on the transcripts on your disk, explains where the tokens went and offers fixes.",
   "author": {
     "name": "ardaemirokutan",

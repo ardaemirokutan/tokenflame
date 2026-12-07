@@ -111,11 +111,11 @@ function replay(records, tally) {
 }
 
 /** One session (or one subagent run) into a Thread, or null when no call has usage. */
-function buildThread({ meta, messages }, { sessionId, threadId, isSubagent }, tally) {
+function buildThread({ meta, messages }, { sessionId, threadId, isSubagent, projectRoot }, tally) {
   let turn = -1;
   let title = '';
   let turnTitle;
-  let project = isSubagent && Array.isArray(meta.directories) ? str(meta.directories[0]) : '';
+  let project = projectRoot || (isSubagent && Array.isArray(meta.directories) ? str(meta.directories[0]) : '');
   let added = [];
   const requests = [];
 
@@ -124,6 +124,11 @@ function buildThread({ meta, messages }, { sessionId, threadId, isSubagent }, ta
       const ts = toMs(m.timestamp);
       if (m.type === 'user') {
         const prompt = text(m.content);
+        // The CLI opens every session with its own environment block as a user message: context, not a prompt.
+        if (prompt.trimStart().startsWith('<session_context>')) {
+          added.push({ cat: 'memory', tool: 'session context', target: '', chars: prompt.length, sig: sigOf(prompt) });
+          continue;
+        }
         turn++;
         turnTitle = oneLine(prompt, 60);
         title ||= oneLine(prompt, 80);
@@ -188,6 +193,12 @@ export async function parseGemini({ dir, since, until, project } = {}) {
   const threads = [];
   let unreadable = 0;
   const want = project?.toLowerCase();
+  // Newer Gemini CLI versions name the folder after the project and write its path to .project_root.
+  const roots = new Map();
+  const projectRootOf = async (folder) => {
+    if (!roots.has(folder)) roots.set(folder, await readFile(join(folder, '.project_root'), 'utf8').then((t) => t.trim(), () => ''));
+    return roots.get(folder);
+  };
 
   const all = [...(await listFiles(dir, { ext: '.jsonl', sinceMs: since, warnings })), ...(await listFiles(dir, { ext: '.json', sinceMs: since, warnings }))];
   const have = new Set(all.map((f) => f.path));
@@ -212,9 +223,10 @@ export async function parseGemini({ dir, since, until, project } = {}) {
       }
       const isSubagent = nested || session.meta.kind === 'subagent';
       const id = basename(path).replace(/\.jsonl?$/, '');
+      const projectRoot = at > 0 ? await projectRootOf(join(dir, ...parts.slice(0, at))) : '';
       const thread = buildThread(
         session,
-        { sessionId: nested ? below[0] : str(session.meta.sessionId) || id, threadId: isSubagent ? str(session.meta.sessionId) || id : 'main', isSubagent },
+        { sessionId: nested ? below[0] : str(session.meta.sessionId) || id, threadId: isSubagent ? str(session.meta.sessionId) || id : 'main', isSubagent, projectRoot },
         tally,
       );
       if (!thread) continue;

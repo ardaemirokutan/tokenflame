@@ -20,7 +20,7 @@ const PUBLIC_LABELS = new Set([
   // labels the parsers and the engine create
   'prompt', 'task prompt', 'pasted', 'instructions', 'hook', 'environment', 'unknown', 'AGENTS.md', 'CLAUDE.md',
   'MCP instructions', 'agent listing', 'skill listing', 'tool listing', '@file', 'agent message', 'command',
-  'baseline', 'compaction summary', 'collaboration_mode', 'host_skills', 'permissions',
+  'baseline', 'compaction summary', 'session context', 'collaboration_mode', 'host_skills', 'permissions',
   // harness events and reminders
   'SessionStart', 'SubagentStart', 'PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'Stop', 'system-reminder',
   'task-notification', 'diagnostics', 'date', 'model', 'meta', 'notice',

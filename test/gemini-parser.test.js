@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { parseGemini } from '../src/parsers/gemini.js';
 
 const DIR = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'gemini', 'tmp');
-const res = await parseGemini({ dir: DIR });
+const res = await parseGemini({ dir: DIR, project: 'acme-shop' });
 const legacy = res.threads.find((t) => t.sessionId.startsWith('aaaa1111'));
 const main = res.threads.find((t) => t.sessionId.startsWith('bbbb2222') && !t.isSubagent);
 const sub = res.threads.find((t) => t.isSubagent);
@@ -49,4 +49,18 @@ test('a bad line is counted and skipped; filters and missing dir are quiet', asy
   assert.equal((await parseGemini({ dir: DIR, until: Date.parse('2026-12-01T12:00:00Z') })).threads.length, 1);
   const none = await parseGemini({ dir: join(DIR, 'missing') });
   assert.deepEqual([none.threads, none.warnings], [[], []]);
+});
+
+test('real CLI layout: project from .project_root, the session_context block is context not the title, a rewritten message is billed once', async () => {
+  const { threads } = await parseGemini({ dir: DIR, project: 'acme-api' });
+  assert.equal(threads.length, 1);
+  const [t] = threads;
+  assert.equal(t.project, '/home/dev/acme-api');
+  assert.equal(t.title, 'Why does the invoice total round down?');
+  assert.equal(t.requests.length, 2, 'g1 is logged twice with the same id');
+  const [r1, r2] = t.requests;
+  assert.deepEqual([r1.usage.input, r1.usage.cacheRead, r1.usage.output], [9000, 0, 100]);
+  assert.deepEqual([r2.usage.input, r2.usage.cacheRead, r2.usage.output], [5300, 4000, 40]);
+  assert.ok(r1.added.some((i) => i.cat === 'memory' && i.tool === 'session context'));
+  assert.equal(r1.turn, 0);
 });
