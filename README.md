@@ -126,6 +126,7 @@ saved:
 |---|---|---|
 | Claude Code | `~/.claude/projects` (honours `CLAUDE_CONFIG_DIR`) | Main sessions, subagents and workflow agents. 5-minute and 1-hour cache writes are priced separately. |
 | Codex CLI | `~/.codex/sessions` (honours `CODEX_HOME`) | Also plots the rate-limit percentages Codex logs with every response. |
+| Antigravity CLI (`agy`, Gemini) | `~/.gemini/antigravity-cli/brain` | The log has no working directory (the project is guessed from the first file touched) and no thinking token count. |
 
 Other agents that keep local transcripts with per-request usage can be added with one parser
 file. See [Adding an agent](#adding-an-agent).
@@ -139,7 +140,7 @@ tokenflame [options]
   --until <when>      End of the period, same formats (default: now)
   --all               Analyse everything on disk
   --project <text>    Only projects whose path contains <text>
-  --agent <name>      claude, codex or all (default: all)
+  --agent <name>      claude, codex, agy or all (default: all)
   --out <file>        Where to write the HTML report (default: ~/.cache/tokenflame/report.html)
   --open              Open the report in your default browser without asking
   --no-open           Do not open the report and do not ask
@@ -150,6 +151,7 @@ tokenflame [options]
   --demo              Run on the bundled synthetic data
   --claude-dir <dir>  Claude Code projects directory
   --codex-dir <dir>   Codex sessions directory
+  --agy-dir <dir>     Antigravity CLI sessions directory
 ```
 
 Requires Node.js 20 or newer. There are no dependencies to install.

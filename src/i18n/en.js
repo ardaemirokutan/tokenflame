@@ -12,7 +12,7 @@ Options
   --until <when>      End of the period, same formats; a date includes that whole day (default: now)
   --all               Analyse everything on disk
   --project <text>    Only projects whose path contains <text>
-  --agent <name>      claude, codex or all (default: all)
+  --agent <name>      claude, codex, agy or all (default: all)
   --out <file>        Where to write the HTML report (default: ~/.cache/tokenflame/report.html)
   --open              Open the report in the browser without asking
   --no-open           Do not open the report and do not ask
@@ -23,6 +23,7 @@ Options
   --demo              Run on the bundled synthetic data
   --claude-dir <dir>  Claude Code projects directory (default: ~/.claude/projects)
   --codex-dir <dir>   Codex sessions directory (default: ~/.codex/sessions)
+  --agy-dir <dir>     Antigravity CLI sessions directory (default: ~/.gemini/antigravity-cli/brain)
   -v, --version       Print the version
   -h, --help          Print this help
 
@@ -32,7 +33,7 @@ It never sends anything anywhere.`,
   'cli.err.noValue': '--{name} does not take a value',
   'cli.err.needsValue': '--{name} needs a value',
   'cli.err.unknown': 'Unknown option: --{name}',
-  'cli.err.agent': '--agent must be claude, codex or all (got {value})',
+  'cli.err.agent': '--agent must be claude, codex, agy or all (got {value})',
   'cli.err.lang': '--lang must be en or tr (got {value})',
   'cli.err.when': 'Cannot read "{text}" as a time. Use 7d, 24h, 2w or a date like 2026-12-01.',
   'cli.err.seeHelp': 'Run tokenflame --help for the options.',

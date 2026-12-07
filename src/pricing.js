@@ -18,6 +18,11 @@
 //   gpt-5.1-codex-mini, gpt-5.2-codex, codex-mini-latest, o1, o3-mini, o4-mini).
 //   OpenAI has no cache-write surcharge, so cacheWrite5m = cacheWrite1h = input.
 //
+// Google (Gemini 4, used by the Antigravity CLI)
+//   https://ai.google.dev/gemini-api/docs/pricing -> https://aistudio.google.com/docs/pricing (paid tier, standard;
+//   output includes thinking; caching is implicit only, so cacheWrite5m = cacheWrite1h = input). The page shows no
+//   date; read 2026-12-07. Argon is deprecated and bills at Carbon's rates from 2026-12-15 (same $4/$20 as listed).
+//
 // Not modelled: batch discounts, fast mode, data-residency multipliers, per-search fees.
 
 /**
@@ -117,6 +122,12 @@ export const PRICES = {
   'o4-mini': o(1.1, 0.275, 4.4),
   'o1': o(15, 7.5, 60),
   'codex-mini-latest': o(1.5, 0.375, 6),
+
+  // Google Gemini 4
+  'gemini-4-neon': o(3, 0.15, 15),
+  'gemini-4-hydrogen': o(1.5, 0.075, 7.5),
+  'gemini-4-argon': o(4, 0.2, 20),
+  'gemini-4-carbon': o(4, 0.2, 20),
 };
 
 // First match wins. Size words come before 'codex' and 'gpt' so a small model is never priced as a flagship.
@@ -143,11 +154,12 @@ const DEFAULT_MODEL = 'claude-sonnet-5-5';
 // A table key prices an id only when nothing but decoration follows it, in any number and order:
 //   -20250929  -2025-08-07  @20251101   date stamps
 //   -latest  -preview                   release aliases
+//   -low -medium -high -xhigh           reasoning-effort tags (Antigravity CLI logs them in the model id; same price)
 //   -v1  :0                             provider version tags (Bedrock writes '-v1:0')
 //   [1m]                                context-window tag (no other bracketed word counts)
 // Anything else is another model: 'claude-opus-4-9' is not Opus 4, 'gpt-5.5-mini' is not gpt-5.5,
 // 'gpt-5.4-codex-unlisted' is not gpt-5.4. Such an id is priced by its family and reported as unknown.
-const DECORATION = /^(?:[-@]\d{8}|-\d{4}-\d\d-\d\d|-latest|-preview|-v\d+|:\d+|\[1m\])*$/;
+const DECORATION = /^(?:[-@]\d{8}|-\d{4}-\d\d-\d\d|-latest|-preview|-v\d+|:\d+|\[1m\]|-(?:low|medium|high|xhigh))*$/;
 
 const resolved = new Map();
 

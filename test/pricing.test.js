@@ -184,3 +184,12 @@ test('only a documented context tag in brackets is decoration: any other bracket
   }
   assert.equal(priceFor('claude-opus-5-5[1M]').known, true, 'the tag is matched whatever its case');
 });
+
+test('an effort tag after a Gemini model id keeps its published price', () => {
+  for (const id of ['gemini-4-neon-medium', 'gemini-4-neon-low', 'gemini-4-argon-xhigh']) {
+    const p = priceFor(id);
+    assert.equal(p.known, true, id);
+    assert.ok(p.pricedAs.startsWith('gemini-4-'), id);
+  }
+  assert.equal(priceFor('gemini-4-neon-private').known, false);
+});

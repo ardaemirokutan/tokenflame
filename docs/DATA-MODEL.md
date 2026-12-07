@@ -28,7 +28,7 @@ Subagents have their own context and their own baseline, so they are separate th
 ```js
 /**
  * @typedef {Object} Thread
- * @property {'claude'|'codex'} source
+ * @property {'claude'|'codex'|'agy'} source
  * @property {string} project        Display name of the project (working directory path).
  * @property {string} sessionId      Session the thread belongs to.
  * @property {string} threadId       'main', or the subagent id.
@@ -228,7 +228,7 @@ export function analyze(threads, opts) // -> Analysis
 
 /**
  * @typedef {Object} ThreadStat
- * @property {'claude'|'codex'} source
+ * @property {'claude'|'codex'|'agy'} source
  * @property {string} project
  * @property {string} sessionId
  * @property {string} threadId
