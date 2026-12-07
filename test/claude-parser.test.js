@@ -389,3 +389,29 @@ test('the subagent layout is detected below the scanned root, not anywhere in it
     assert.equal(stats.files, 2);
   });
 });
+
+test('malformed records between valid ones: every valid request is returned with its usage, every size is a number', async () => {
+  // fixtures/claude/malformed: four ordinary API calls with odd records around and inside them. Text that is an
+  // object or a list, content that is not a list, a tool call without input, a message that is a string, and
+  // three values (a cwd, an agent id, the kind of a harness note) that cannot even be turned into a string.
+  const { threads, stats, warnings } = await parseClaude({ dir: join(FIX, 'malformed', 'projects') });
+  assert.deepEqual(threads.map((t) => [t.project, t.threadId, t.title]), [['/home/dev/acme-shop', 'main', 'Fix the cart total rounding bug']]);
+  const { requests } = threads[0];
+  assert.deepEqual(requests.map((r) => [r.usage.input, r.usage.cacheRead, r.usage.output]), [[5, 1000, 20], [6, 1100, 30], [7, 1200, 40], [8, 1300, 50]]);
+  // A text that is not a string holds no characters.
+  assert.deepEqual(requests.map((r) => r.outputs.map((o) => [o.kind, o.chars])), [
+    [['thinking', 0], ['text', 0], ['text', 0], ['call', 2]],
+    [],
+    [['call', 4], ['text', 6]],
+    [['text', 9]],
+  ]);
+  assert.deepEqual(requests.map((r) => r.added.map((i) => [i.cat, i.tool, i.chars])), [
+    [['user', 'prompt', 31]],
+    [['file', 'Read', 23]],
+    [['user', 'prompt', 14]],
+    [['shell', 'Bash', 0]],
+  ]);
+  for (const r of requests) for (const x of [...r.added, ...r.outputs.filter((o) => o.kind === 'call')]) assert.deepEqual([typeof x.tool, typeof x.target], ['string', 'string']);
+  assert.equal(stats.badLines, 5);
+  assert.deepEqual(warnings, ['Claude Code: 5 unreadable lines skipped']);
+});

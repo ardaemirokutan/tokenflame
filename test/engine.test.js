@@ -475,6 +475,20 @@ test('copies added after opts.until are not counted in a duplicate group', () =>
   assert.deepEqual(run(reqs, { until: t0 + 1_500 }).dupes, []);
 });
 
+test('the first copy of a duplicate group respects opts.until like the later ones', () => {
+  const read = () => item('file', 'Read', CART, 3_500, { sig: '3500:abc' });
+  // File order is the conversation order, timestamps are not monotonic: the first copy is logged at
+  // second 3, the second copy at second 2.
+  const reqs = [
+    request({ ts: t0, usage: { cacheWrite5m: 10_000 } }),
+    request({ ts: t0 + 3_000, usage: { cacheRead: 10_000, cacheWrite5m: 1_000 }, added: [read()] }),
+    request({ ts: t0 + 2_000, usage: { cacheRead: 11_000, cacheWrite5m: 1_000 }, added: [read()] }),
+  ];
+  assert.deepEqual(run(reqs).dupes.map((g) => [g.copies, g.tokens, g.maxTokens]), [[2, 2_000, 1_000]]);
+  // The window ends at second 2: only the copy logged then existed, and one copy repeats nothing.
+  assert.deepEqual(run(reqs, { until: t0 + 2_000 }).dupes, []);
+});
+
 test('repeated content is a duplicate group only when one copy is at least 500 tokens', () => {
   // An Edit confirmation (40 chars) and a test log arrive together, twice. `scale` is the tokens
   // per char the two deltas measure: delta = (40 + logChars) x scale.

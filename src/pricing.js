@@ -144,10 +144,10 @@ const DEFAULT_MODEL = 'claude-sonnet-5-5';
 //   -20250929  -2025-08-07  @20251101   date stamps
 //   -latest  -preview                   release aliases
 //   -v1  :0                             provider version tags (Bedrock writes '-v1:0')
-//   [1m]                                context-window tag
+//   [1m]                                context-window tag (no other bracketed word counts)
 // Anything else is another model: 'claude-opus-4-9' is not Opus 4, 'gpt-5.5-mini' is not gpt-5.5,
 // 'gpt-5.4-codex-unlisted' is not gpt-5.4. Such an id is priced by its family and reported as unknown.
-const DECORATION = /^(?:[-@]\d{8}|-\d{4}-\d\d-\d\d|-latest|-preview|-v\d+|:\d+|\[\w+\])*$/;
+const DECORATION = /^(?:[-@]\d{8}|-\d{4}-\d\d-\d\d|-latest|-preview|-v\d+|:\d+|\[1m\])*$/;
 
 const resolved = new Map();
 

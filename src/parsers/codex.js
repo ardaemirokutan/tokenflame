@@ -57,12 +57,14 @@ function commandOf(input) {
 }
 
 /**
- * The first file a patch names. A quoted patch (JSON arguments, a code-mode script) writes a
+ * The first file a patch names. A quoted patch ('json' arguments, a code-mode 'script') writes a
  * backslash twice and may end the header line with an escaped line break; the patch itself does neither.
  */
 function patchTarget(input, quoted) {
   if (!quoted) return grab(input, /\*\*\* (?:Update|Add|Delete) File: ([^\n]+)/).trim();
-  return grab(input, /\*\*\* (?:Update|Add|Delete) File: ((?:\\\\|[^\n\\"'`])+)/).replace(/\\\\/g, '\\').trim();
+  // Only a double quote ends a JSON string: an apostrophe or a backtick there is part of the path.
+  const header = quoted === 'json' ? /\*\*\* (?:Update|Add|Delete) File: ((?:\\\\|[^\n\\"])+)/ : /\*\*\* (?:Update|Add|Delete) File: ((?:\\\\|[^\n\\"'`])+)/;
+  return grab(input, header).replace(/\\\\/g, '\\').trim();
 }
 
 /**
@@ -77,7 +79,7 @@ function classifyTool(name, input) {
   const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
   if (mcp) return { cat: 'mcp', tool: mcp[1], target: mcp[2] };
   const path = () => grab(input, /\b(?:file_path|path)["']?\s*:\s*["'`]([^"'`]+)/);
-  if (name === 'apply_patch') return { cat: 'file', tool: name, target: patchTarget(input, Boolean(inner) || /^\s*\{/.test(input)) };
+  if (name === 'apply_patch') return { cat: 'file', tool: name, target: patchTarget(input, inner ? 'script' : /^\s*\{/.test(input) && 'json') };
   if (name === 'read_file') return { cat: 'file', tool: name, target: path() };
   if (SHELL_TOOLS.test(name)) return { cat: 'shell', tool: name, target: commandOf(input) };
   if (/^web/.test(name)) return { cat: 'web', tool: name, target: oneLine(grab(input, /\b(?:q|query|url)["']?\s*:\s*["'`]([^"'`]+)/)) };
@@ -184,6 +186,9 @@ async function parseFile(file, stats, tally) {
   let nextAdded = []; // items logged after the open response started: they belong to the next request
   let split = false; // one of them is not the result of a call the open response made
 
+  // What was logged before a compaction marker is inside the summary now. A prompt stays: it starts the
+  // turn that the next request serves.
+  const kept = (items) => items.filter((it) => it.cat === 'user');
   const close = () => {
     const usage = cur.raw && toUsage(cur.raw, includesReasoning, tally);
     if (usage && Object.values(usage).some(Boolean)) {
@@ -201,9 +206,10 @@ async function parseFile(file, stats, tally) {
       cur = open(nextAdded);
     } else {
       // A response that never got a usage record (interrupted), or an all-zero one: not an API call.
-      // What was sent to it is still in the context, and so is a compaction or rate-limit update before it.
+      // What was sent to it is still in the context (unless a compaction marker followed), and so is a
+      // compaction or rate-limit update before it.
       if (cur.outputs.length) noUsage++;
-      cur = { ...open(cur.added.concat(nextAdded)), limit: cur.limit, compacted: cur.compacted };
+      cur = { ...open((compactNext ? kept(cur.added) : cur.added).concat(nextAdded)), limit: cur.limit, compacted: cur.compacted };
     }
     cur.compacted ||= compactNext;
     compactNext = false;
@@ -226,8 +232,9 @@ async function parseFile(file, stats, tally) {
   const addOutput = (part) => {
     // A usage marker always precedes the next response, so anything logged after it starts a new one.
     // Before the marker a message ends the response; the result of one of its own calls does not,
-    // because the next call of the same response can be logged after that result.
-    if (cur.raw || split) close();
+    // because the next call of the same response can be logged after that result. A compaction marker
+    // ends it too: what the model writes after the marker is a new response.
+    if (cur.raw || split || compactNext) close();
     cur.outputs.push(part);
   };
   const setUsage = (raw, ts) => {
@@ -236,9 +243,6 @@ async function parseFile(file, stats, tally) {
     cur.model = model;
   };
   const markCompaction = () => {
-    // What was logged before the marker is inside the summary now. A prompt stays: it starts the turn
-    // that the next request serves.
-    const kept = (items) => items.filter((it) => it.cat === 'user');
     if (cur.raw || cur.outputs.length) {
       compactNext = true;
       nextAdded = kept(nextAdded);
@@ -251,111 +255,117 @@ async function parseFile(file, stats, tally) {
   const isSubagent = () => meta?.thread_source === 'subagent' || Boolean(meta?.parent_thread_id);
 
   for await (const line of readJsonl(file, stats)) {
-    const p = line.payload && typeof line.payload === 'object' ? line.payload : {};
-    const ts = toMs(line.timestamp);
-    switch (line.type) {
-      case 'session_meta':
-        meta ??= p;
-        cwd ||= str(p.cwd);
-        model ||= str(p.model) || str(p.base_instructions?.provenance?.model);
-        break;
-      case 'turn_context':
-        model = str(p.model) || str(p.collaboration_mode?.settings?.model) || model;
-        cwd ||= str(p.cwd);
-        break;
-      case 'compacted':
-        markCompaction();
-        break;
-      case 'token_usage_record':
-        if (!p.usage || seenResponses.has(p.response_id)) break;
-        if (p.response_id) seenResponses.add(p.response_id);
-        if (cur.raw) close();
-        setUsage(p.usage, ts);
-        cur.id = str(p.response_id);
-        if (p.thread_token_usage) prevTotal = p.thread_token_usage;
-        break;
-      case 'event_msg': {
-        if (p.type === 'context_compacted') markCompaction();
-        if (p.type !== 'token_count') break;
-        const info = p.info && typeof p.info === 'object' ? p.info : {};
-        if (typeof info.last_usage_includes_reasoning === 'boolean') includesReasoning = info.last_usage_includes_reasoning;
-        let raw = info.last_token_usage ?? null;
-        if (info.total_token_usage) {
-          // An unchanged total repeats a response that is already counted (or only updates the rate limits).
-          const delta = usageDelta(info.total_token_usage, prevTotal);
-          prevTotal = info.total_token_usage;
-          raw = delta && (raw ?? delta);
+    try {
+      const p = line.payload && typeof line.payload === 'object' ? line.payload : {};
+      const ts = toMs(line.timestamp);
+      switch (line.type) {
+        case 'session_meta':
+          meta ??= p;
+          cwd ||= str(p.cwd);
+          model ||= str(p.model) || str(p.base_instructions?.provenance?.model);
+          break;
+        case 'turn_context':
+          model = str(p.model) || str(p.collaboration_mode?.settings?.model) || model;
+          cwd ||= str(p.cwd);
+          break;
+        case 'compacted':
+          markCompaction();
+          break;
+        case 'token_usage_record':
+          if (!p.usage || seenResponses.has(p.response_id)) break;
+          // An all-zero record is not a response (see close): it does not claim the id, so the real
+          // record for that response is still billed and, while the response is open, replaces it.
+          if (p.response_id && Object.values(toUsage(p.usage, includesReasoning, { overCached: 0 })).some(Boolean)) seenResponses.add(p.response_id);
+          if (cur.raw && !(cur.id && cur.id === p.response_id)) close();
+          setUsage(p.usage, ts);
+          cur.id = str(p.response_id);
+          if (p.thread_token_usage) prevTotal = p.thread_token_usage;
+          break;
+        case 'event_msg': {
+          if (p.type === 'context_compacted') markCompaction();
+          if (p.type !== 'token_count') break;
+          const info = p.info && typeof p.info === 'object' ? p.info : {};
+          if (typeof info.last_usage_includes_reasoning === 'boolean') includesReasoning = info.last_usage_includes_reasoning;
+          let raw = info.last_token_usage ?? null;
+          if (info.total_token_usage) {
+            // An unchanged total repeats a response that is already counted (or only updates the rate limits).
+            const delta = usageDelta(info.total_token_usage, prevTotal);
+            prevTotal = info.total_token_usage;
+            raw = delta && (raw ?? delta);
+          }
+          if (raw && !cur.raw) setUsage(raw, ts);
+          const limit = toLimit(p.rate_limits);
+          // A snapshot logged on its own waits for the next request: stamped with an earlier request's
+          // time it would show a later reading as if it had been taken then.
+          if (limit) cur.limit = limit;
+          if (cur.raw) close();
+          break;
         }
-        if (raw && !cur.raw) setUsage(raw, ts);
-        const limit = toLimit(p.rate_limits);
-        // A snapshot logged on its own waits for the next request: stamped with an earlier request's
-        // time it would show a later reading as if it had been taken then.
-        if (limit) cur.limit = limit;
-        if (cur.raw) close();
-        break;
-      }
-      case 'response_item':
-        switch (p.type) {
-          case 'message': {
-            if (p.role === 'assistant') {
-              addOutput({ kind: 'text', chars: measure(p.content).text.length });
+        case 'response_item':
+          switch (p.type) {
+            case 'message': {
+              if (p.role === 'assistant') {
+                addOutput({ kind: 'text', chars: measure(p.content).text.length });
+                break;
+              }
+              const extra = p.internal_chat_message_metadata_passthrough ?? {};
+              let first = null; // the message's first prompt item: one message is one turn, however many parts
+              let said = '';
+              (Array.isArray(p.content) ? p.content : [p.content]).forEach((part, i) => {
+                const size = measure([part]);
+                const found = classifyMessage(p.role, extra.content_item_kinds?.[i], extra.content_item_metadata?.[i]?.provenance, size.text);
+                if (!found) return;
+                const { prompt, ...label } = found;
+                if (prompt !== undefined && isSubagent()) label.tool = 'task prompt';
+                const item = addContent(label, size, { tool: 'pasted', target: '' });
+                if (!item || prompt === undefined) return;
+                first ??= item;
+                said ||= oneLine(prompt);
+              });
+              if (first) {
+                title ||= said;
+                prompts.set(first, oneLine(said, 60));
+              }
               break;
             }
-            const extra = p.internal_chat_message_metadata_passthrough ?? {};
-            let first = null; // the message's first prompt item: one message is one turn, however many parts
-            let said = '';
-            (Array.isArray(p.content) ? p.content : [p.content]).forEach((part, i) => {
-              const size = measure([part]);
-              const found = classifyMessage(p.role, extra.content_item_kinds?.[i], extra.content_item_metadata?.[i]?.provenance, size.text);
-              if (!found) return;
-              const { prompt, ...label } = found;
-              if (prompt !== undefined && isSubagent()) label.tool = 'task prompt';
-              const item = addContent(label, size, { tool: 'pasted', target: '' });
-              if (!item || prompt === undefined) return;
-              first ??= item;
-              said ||= oneLine(prompt);
-            });
-            if (first) {
-              title ||= said;
-              prompts.set(first, oneLine(said, 60));
+            case 'reasoning': {
+              const visible = measure(p.summary).text.length + measure(p.content).text.length;
+              // Hidden reasoning is logged encrypted as base64: about 3 bytes per 4 characters.
+              addOutput({ kind: 'thinking', chars: visible || Math.round(str(p.encrypted_content).length * 0.75) });
+              break;
             }
-            break;
-          }
-          case 'reasoning': {
-            const visible = measure(p.summary).text.length + measure(p.content).text.length;
-            // Hidden reasoning is logged encrypted as base64: about 3 bytes per 4 characters.
-            addOutput({ kind: 'thinking', chars: visible || Math.round((p.encrypted_content?.length ?? 0) * 0.75) });
-            break;
-          }
-          case 'custom_tool_call':
-          case 'function_call':
-          case 'local_shell_call':
-          case 'web_search_call': {
-            const args = p.input ?? p.arguments ?? p.action ?? '';
-            const input = typeof args === 'string' ? args : JSON.stringify(args);
-            const label = classifyTool(typeof p.name === 'string' ? p.name : p.type.replace(/_call$/, ''), input);
-            addOutput({ kind: 'call', tool: label.tool, target: label.target, chars: input.length });
-            if (p.call_id) {
-              calls.set(p.call_id, label);
-              cur.own.add(p.call_id);
+            case 'custom_tool_call':
+            case 'function_call':
+            case 'local_shell_call':
+            case 'web_search_call': {
+              const args = p.input ?? p.arguments ?? p.action ?? '';
+              const input = typeof args === 'string' ? args : JSON.stringify(args);
+              const label = classifyTool(typeof p.name === 'string' ? p.name : p.type.replace(/_call$/, ''), input);
+              addOutput({ kind: 'call', tool: label.tool, target: label.target, chars: input.length });
+              if (p.call_id) {
+                calls.set(p.call_id, label);
+                cur.own.add(p.call_id);
+              }
+              break;
             }
-            break;
+            case 'custom_tool_call_output':
+            case 'function_call_output':
+              addContent(calls.get(p.call_id) ?? { cat: 'other', tool: 'unknown', target: '' }, measure(p.output), undefined, cur.own.has(p.call_id));
+              break;
+            case 'additional_tools': // tool definitions: baseline
+              break;
+            case 'compaction':
+              markCompaction();
+              break;
+            default:
+              unknown(`response_item/${p.type}`);
           }
-          case 'custom_tool_call_output':
-          case 'function_call_output':
-            addContent(calls.get(p.call_id) ?? { cat: 'other', tool: 'unknown', target: '' }, measure(p.output), undefined, cur.own.has(p.call_id));
-            break;
-          case 'additional_tools': // tool definitions: baseline
-            break;
-          case 'compaction':
-            markCompaction();
-            break;
-          default:
-            unknown(`response_item/${p.type}`);
-        }
-        break;
-      default:
-        if (!IGNORED_LINES.has(line.type)) unknown(String(line.type));
+          break;
+        default:
+          if (!IGNORED_LINES.has(line.type)) unknown(String(line.type));
+      }
+    } catch {
+      stats.badLines++; // a field of the wrong shape: this record is skipped, the file goes on
     }
   }
   close();
@@ -363,12 +373,12 @@ async function parseFile(file, stats, tally) {
   tally.noUsage += noUsage;
 
   const sub = meta?.source?.subagent;
-  const ownId = meta?.id ?? /([0-9a-f-]{36})\.jsonl$/.exec(file)?.[1] ?? file;
+  const ownId = str(meta?.id) || /([0-9a-f-]{36})\.jsonl$/.exec(file)?.[1] || file; // an id that is not a string is no id
   return {
     source: 'codex',
     project: cwd || '(unknown)',
     // A subagent logs its parent's session id, which keeps it in the same session as the parent.
-    sessionId: meta?.session_id ?? (isSubagent() ? meta.parent_thread_id : undefined) ?? ownId,
+    sessionId: str(meta?.session_id) || (isSubagent() ? str(meta.parent_thread_id) : '') || ownId,
     threadId: isSubagent() ? ownId : 'main',
     isSubagent: isSubagent(),
     agentType: !isSubagent() ? null : typeof sub === 'string' ? sub : (sub && Object.keys(sub)[0]) || 'subagent',
@@ -410,12 +420,13 @@ export async function parseCodex({ dir, since, until, project } = {}) {
   }
 
   // A copied or resumed rollout repeats responses that are already billed. As in the Claude parser the
-  // thread that reaches furthest keeps them, so a response of a session counts once.
+  // thread that reaches furthest keeps them, so a response of a session counts once. When two end at
+  // the same time the longer history does: a plain resume stays one thread.
   // shortcut: a fork is then left without its history, see the same note in claude.js.
   const seen = new Set();
-  for (const t of [...threads].sort((a, b) => b.requests.at(-1).ts - a.requests.at(-1).ts)) {
+  for (const t of [...threads].sort((a, b) => b.requests.at(-1).ts - a.requests.at(-1).ts || b.requests.length - a.requests.length)) {
     t.requests = t.requests.filter((r) => {
-      const key = tally.ids.has(r) && `${t.sessionId} ${tally.ids.get(r)}`;
+      const key = tally.ids.has(r) && JSON.stringify([t.sessionId, tally.ids.get(r)]); // a pair, so no two can collide
       return !key || (!seen.has(key) && seen.add(key));
     });
     stats.requests += t.requests.length;

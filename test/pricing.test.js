@@ -170,3 +170,17 @@ test('a custom table can replace the built-in one', () => {
   assert.deepEqual(priceFor('test-model-20260101', 0, table), { ...table['test-model'], known: true, pricedAs: 'test-model' });
   assert.deepEqual(priceFor('something-else', 0, table), { ...table['test-model'], known: false, pricedAs: 'test-model' });
 });
+
+test('only a documented context tag in brackets is decoration: any other bracketed word is another model', () => {
+  const cases = {
+    'gpt-5.4[private]': 'gpt-6.2-sol',
+    'claude-opus-5-5[beta]': 'claude-opus-5-5',
+    'claude-sonnet-4-5[1m][internal]': 'claude-sonnet-5-5',
+  };
+  for (const [model, key] of Object.entries(cases)) {
+    const p = priceFor(model);
+    assert.equal(p.known, false, model);
+    assert.equal(p.pricedAs, key, model);
+  }
+  assert.equal(priceFor('claude-opus-5-5[1M]').known, true, 'the tag is matched whatever its case');
+});

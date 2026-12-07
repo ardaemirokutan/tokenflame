@@ -364,3 +364,95 @@ test('a session folder that cannot be read is reported', { skip: cannotLock }, a
     }
   });
 });
+
+test('malformed records between valid ones: every valid request is returned with its usage, every size is a number', async () => {
+  // fixtures/codex/malformed: two ordinary responses with odd records around and inside them. Text and
+  // encrypted reasoning that are not strings, a call without arguments, usage that is a string, a cut-off
+  // last line, and session ids and three type fields that cannot even be turned into a string.
+  const { threads, stats, warnings } = await parseCodex({ dir: join(FIX, 'malformed', 'sessions') });
+  // The ids in session_meta are unusable: the one in the file name stands in.
+  assert.deepEqual(threads.map((t) => [t.project, t.title, t.sessionId, t.threadId]), [['/home/dev/acme-api', 'Add a health endpoint', '88888888-8888-4888-8888-888888888888', 'main']]);
+  const { requests } = threads[0];
+  assert.deepEqual(requests.map((r) => r.usage), [
+    { input: 5000, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 10, thinking: 0 },
+    { input: 208, cacheRead: 4992, cacheWrite5m: 0, cacheWrite1h: 0, output: 12, thinking: 0 },
+  ]);
+  // A text that is not a string holds no characters.
+  assert.deepEqual(requests.map((r) => r.outputs.map((o) => [o.kind, o.chars])), [[['thinking', 0], ['thinking', 0], ['text', 8], ['call', 0]], [['text', 6]]]);
+  assert.deepEqual(requests.map((r) => r.added.map((i) => [label(i), i.chars])), [[['user|prompt|', 21]], [['shell|shell|', 2], ['user|prompt|', 14]]]);
+  assert.equal(stats.badLines, 4);
+  assert.deepEqual(warnings, ['codex: 4 unreadable lines were skipped']);
+});
+
+test('session and response ids that differ only in where the space is are different responses', async () => {
+  const one = [meta(0, 's one'), user(1, 'Fix the cart total rounding bug'), say(2, 'Looking.'), usage(3, 'two', 5000, 0, 10)];
+  const two = [meta(0, 's'), user(1, 'Add a health endpoint'), say(2, 'Added.'), usage(3, 'one two', 4000, 0, 8)];
+  const { threads, stats } = await rollouts({ 'rollout-1': one, 'rollout-2': two });
+  assert.deepEqual(threads.map((t) => [t.sessionId, t.requests.length]), [['s one', 1], ['s', 1]]);
+  assert.equal(stats.requests, 2);
+});
+
+test('an all-zero usage record does not reserve its response id: the real record for that id is billed', async () => {
+  const billed = async (lines) => {
+    const { threads, warnings } = await rollouts({ 'rollout-1': lines });
+    assert.equal(threads.length, 1);
+    return [threads[0].requests.map((r) => [r.usage.input, r.outputs.map((o) => o.kind), r.added.map(label)]), warnings];
+  };
+  const want = [[[5000, ['text'], ['user|prompt|']]], []];
+  // The real record follows the empty one directly: it replaces it, the response keeps its output.
+  assert.deepEqual(await billed([meta(0), user(1, 'Fix the cart total rounding bug'), say(2, 'Looking.'), usage(3, 'resp_a', 0, 0, 0), usage(4, 'resp_a', 5000, 0, 10)]), want);
+  // The empty record comes first, the output and the real record later.
+  assert.deepEqual(await billed([meta(0), user(1, 'Fix the cart total rounding bug'), usage(2, 'resp_a', 0, 0, 0), say(3, 'Looking.'), usage(4, 'resp_a', 5000, 0, 10)]), want);
+});
+
+test('a JSON-wrapped apply_patch keeps a Windows path that contains an apostrophe', async () => {
+  const patch = "*** Begin Patch\n*** Update File: C:\\work\\O'Brien.js\n@@\n-old\n+new\n*** End Patch";
+  const lines = [
+    meta(0),
+    user(1, 'Fix the cart total rounding bug'),
+    rec(2, 'response_item', { type: 'function_call', name: 'apply_patch', call_id: 'call_2', arguments: JSON.stringify({ input: patch }) }),
+    usage(3, 'resp_a', 5000, 0, 10),
+  ];
+  const { threads } = await rollouts({ 'rollout-1': lines });
+  assert.deepEqual(threads[0].requests[0].outputs.map((o) => o.target), ["C:\\work\\O'Brien.js"]);
+});
+
+test('two rollouts of a resumed session that end at the same time are one thread: the longer history keeps the shared requests', async () => {
+  const first = [meta(0), user(1, 'Fix the cart total rounding bug'), say(2, 'Looking.'), usage(3, 'resp_a', 5000, 0, 10)];
+  // The resumed copy carries on within the same second, so both files end on the same timestamp.
+  const resumed = [...first, user(3, 'Now add a test'), say(3, 'Added.'), usage(3, 'resp_b', 5200, 4992, 12)];
+  const { threads, stats } = await rollouts({ '2026/12/02/rollout-1': first, '2026/12/02/rollout-2': resumed });
+  assert.deepEqual(threads.map((t) => [t.title, t.requests.length]), [['Fix the cart total rounding bug', 2]]);
+  assert.equal(stats.requests, 2);
+});
+
+test('a compaction marker ends a response that is still open before new output is accepted', async () => {
+  // An interrupted response (a call and its result, no usage record), the marker, then the next response.
+  const interrupted = [
+    meta(0),
+    user(1, 'Fix the cart total rounding bug'),
+    call(2, 'call_1', 'ls'),
+    result(3, 'call_1', 'cart.js'),
+    rec(4, 'compacted', { message: 'Summary.' }),
+    say(5, 'Carrying on.'),
+    usage(6, 'resp_b', 900, 0, 10),
+  ];
+  const a = await rollouts({ 'rollout-1': interrupted });
+  assert.deepEqual(a.threads[0].requests.map((r) => [r.added.map(label), r.outputs.map((o) => o.kind), r.compacted === true]), [[['user|prompt|'], ['text'], true]]);
+  assert.deepEqual(a.warnings, ['codex: 1 responses without a usage record were skipped']);
+
+  // An all-zero usage record between the tool result and the marker: the result is inside the summary all the same.
+  const zero = [
+    meta(0),
+    user(1, 'Fix the cart total rounding bug'),
+    call(2, 'call_1', 'ls'),
+    usage(3, 'resp_a', 5000, 0, 10),
+    result(4, 'call_1', 'cart.js'),
+    usage(5, 'resp_z', 0, 0, 0),
+    rec(6, 'compacted', { message: 'Summary.' }),
+    say(7, 'Done.'),
+    usage(8, 'resp_b', 900, 0, 10),
+  ];
+  const b = await rollouts({ 'rollout-1': zero });
+  assert.deepEqual(b.threads[0].requests.map((r) => [r.added.map(label), r.compacted === true]), [[['user|prompt|'], false], [[], true]]);
+});

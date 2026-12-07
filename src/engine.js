@@ -223,15 +223,16 @@ export function analyze(threads, opts = {}) {
         first = sigs.get(sig);
         // Copies that context trimming evicted completely are gone: reading the content again is no repeat.
         if (first && !first.entries.some((x) => eSize[x] > 0)) first = undefined;
-        if (!first) sigs.set(sig, (first = { tokens: size, group: -1, entries: [] }));
+        // A copy made after the window ended did not exist yet at the cutoff: the first one included.
+        const inTime = req.ts <= until ? 1 : 0;
+        if (!first) sigs.set(sig, (first = { copies: inTime, tokens: size * inTime, group: -1, entries: [] }));
         else {
           if (first.group < 0) {
             first.group = groups.length;
-            groups.push({ cat: CAT_ID[cat], tool, target, copies: 1, tokens: first.tokens, maxTokens: first.tokens, wastedCost: 0, staleCost: 0, rebuildCost: 0 });
+            groups.push({ cat: CAT_ID[cat], tool, target, copies: first.copies, tokens: first.tokens, maxTokens: first.tokens, wastedCost: 0, staleCost: 0, rebuildCost: 0 });
           }
           dupe = first.group;
-          // A copy made after the window ended did not exist yet at the cutoff.
-          if (req.ts <= until) {
+          if (inTime) {
             groups[dupe].copies++;
             groups[dupe].tokens += size;
             if (size > groups[dupe].maxTokens) groups[dupe].maxTokens = size;

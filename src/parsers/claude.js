@@ -45,6 +45,9 @@ function describeTool(name, input) {
   return { cat, tool: name, target: short(target, 80) };
 }
 
+/** Length of a text field. A value that is not a string (a malformed record) holds no characters. */
+const len = (v) => (typeof v === 'string' ? v.length : 0);
+
 /** Text of a message content value: a string, or the text blocks of an array. */
 function textOf(content) {
   if (typeof content === 'string') return content;
@@ -83,7 +86,8 @@ function newThread(sessionId, threadId, proj) {
 }
 
 function add(t, cat, tool, target, chars, sig) {
-  if (!Number.isFinite(chars)) throw new TypeError('item without a size'); // parseFile counts the record as bad
+  // parseFile counts the record as bad
+  if (!Number.isFinite(chars) || typeof tool !== 'string' || typeof target !== 'string') throw new TypeError('item without a size or a label');
   const item = { cat, tool, target, chars };
   if (sig) item.sig = sig;
   t.pending.push(item);
@@ -125,6 +129,7 @@ function compact(t) {
  * another agent, or something the harness injected. `src` is the line (or a queued command).
  */
 function addText(t, src, text, chars = text.length) {
+  if (typeof text !== 'string') throw new TypeError('text that is not a string'); // parseFile counts the record as bad
   const call = src.sourceToolUseID && t.calls.get(src.sourceToolUseID);
   if (call) return add(t, call.cat, call.tool, call.target, chars, sigOf(text)); // skill body following a Skill call
   const kind = src.origin?.kind;
@@ -152,7 +157,10 @@ function addToolResult(t, block) {
   else if (Array.isArray(block.content)) {
     for (const x of block.content) {
       if (x?.type === 'image' || x?.type === 'document') images++;
-      else text += x?.text ?? x?.tool_name ?? '';
+      else {
+        const s = x?.text ?? x?.tool_name;
+        if (typeof s === 'string') text += s;
+      }
     }
   }
   if (text || !images) add(t, d.cat, d.tool, d.target, text.length, text && sigOf(text));
@@ -234,10 +242,10 @@ function onAssistant(t, o, g) {
     Object.assign(u, { cacheWrite5m, cacheWrite1h });
   }
   for (const b of Array.isArray(m.content) ? m.content : []) {
-    if (b?.type === 'text') r.outputs.push({ kind: 'text', chars: b.text?.length ?? 0 });
+    if (b?.type === 'text') r.outputs.push({ kind: 'text', chars: len(b.text) });
     else if (b?.type === 'thinking' || b?.type === 'redacted_thinking') {
       // Thinking text is usually withheld; the signature that is carried instead grows with it.
-      r.outputs.push({ kind: 'thinking', chars: b.thinking?.length || b.signature?.length || b.data?.length || 0 });
+      r.outputs.push({ kind: 'thinking', chars: len(b.thinking) || len(b.signature) || len(b.data) });
     } else if (b?.type === 'tool_use' || b?.type === 'server_tool_use') {
       const d = describeTool(b.name, b.input);
       t.calls.set(b.id, d);
@@ -277,28 +285,28 @@ async function parseFile(path, root, g) {
   for await (const o of readJsonl(path, g.stats)) {
     const type = o.type;
     if (type !== 'assistant' && type !== 'user' && type !== 'attachment' && type !== 'system') continue;
-    if (o.cwd && !proj.cwd) {
-      // The folder name is the encoded start directory; a later `cd` or a worktree must not rename the project.
-      if (String(o.cwd).replace(/[^a-zA-Z0-9]/g, '-') === proj.enc) proj.cwd = String(o.cwd);
-      else if (!agentId && !proj.firstCwd) proj.firstCwd = String(o.cwd);
-    }
-    let t = own;
-    if (agentId) {
-      if (!t.sessionId && o.sessionId) t.sessionId = String(o.sessionId);
-    } else if (o.isSidechain) {
-      // Older versions wrote subagent messages inline. Without an agent id the parent chain tells runs apart.
-      let key = o.agentId;
-      if (!key) {
-        key = sideByUuid.get(o.parentUuid) ?? `sidechain-${side.size + 1}`;
-        if (o.uuid) sideByUuid.set(o.uuid, key);
-      }
-      t = side.get(key);
-      if (!t) {
-        side.set(key, (t = newThread(name, String(key), proj)));
-        threads.push(t);
-      }
-    }
     try {
+      if (o.cwd && !proj.cwd) {
+        // The folder name is the encoded start directory; a later `cd` or a worktree must not rename the project.
+        if (String(o.cwd).replace(/[^a-zA-Z0-9]/g, '-') === proj.enc) proj.cwd = String(o.cwd);
+        else if (!agentId && !proj.firstCwd) proj.firstCwd = String(o.cwd);
+      }
+      let t = own;
+      if (agentId) {
+        if (!t.sessionId && o.sessionId) t.sessionId = String(o.sessionId);
+      } else if (o.isSidechain) {
+        // Older versions wrote subagent messages inline. Without an agent id the parent chain tells runs apart.
+        let key = o.agentId;
+        if (!key) {
+          key = sideByUuid.get(o.parentUuid) ?? `sidechain-${side.size + 1}`;
+          if (o.uuid) sideByUuid.set(o.uuid, key);
+        }
+        t = side.get(key);
+        if (!t) {
+          side.set(key, (t = newThread(name, String(key), proj)));
+          threads.push(t);
+        }
+      }
       if (type === 'assistant') onAssistant(t, o, g);
       else if (type === 'user') onUser(t, o);
       else if (type === 'attachment') onAttachment(t, o);

@@ -1,0 +1,17 @@
+{"timestamp":"2026-12-03T11:00:00.000Z","type":"session_meta","payload":{"session_id":{"toString":1},"id":["x"],"cwd":"/home/dev/acme-api","model":"gpt-6.2-codex"}}
+{"timestamp":"2026-12-03T11:00:01.000Z","type":{"toString":1},"payload":{}}
+{"timestamp":"2026-12-03T11:00:02.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Add a health endpoint"}],"internal_chat_message_metadata_passthrough":{"content_item_kinds":["user.text"]}}}
+{"timestamp":"2026-12-03T11:00:03.000Z","type":"response_item","payload":{"type":"reasoning","summary":5,"encrypted_content":{"length":"x"}}}
+{"timestamp":"2026-12-03T11:00:04.000Z","type":"response_item","payload":{"type":"reasoning","encrypted_content":["a","b","c","d"]}}
+{"timestamp":"2026-12-03T11:00:05.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":{"a":1}},{"type":"output_text","text":"Looking."}]}}
+{"timestamp":"2026-12-03T11:00:06.000Z","type":"response_item","payload":{"type":"function_call","name":"shell","call_id":"call_m1"}}
+{"timestamp":"2026-12-03T11:00:07.000Z","type":"token_usage_record","payload":{"response_id":"resp_m1","usage":{"input_tokens":5000,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":10,"reasoning_output_tokens":0,"total_tokens":5010}}}
+{"timestamp":"2026-12-03T11:00:08.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_m1","output":{"content":[{"type":"text","text":7},"ok"]}}}
+{"timestamp":"2026-12-03T11:00:09.000Z","type":"response_item","payload":{"type":{"toString":1}}}
+{"timestamp":"2026-12-03T11:00:10.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":{"toString":1},"text":5}]}}
+{"timestamp":"2026-12-03T11:00:11.000Z","type":"event_msg","payload":{"type":"token_count","info":"none","rate_limits":5}}
+{"timestamp":"2026-12-03T11:00:12.000Z","type":"token_usage_record","payload":{"response_id":"resp_x","usage":"none"}}
+{"timestamp":"2026-12-03T11:00:13.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Now add a test"}],"internal_chat_message_metadata_passthrough":{"content_item_kinds":["user.text"]}}}
+{"timestamp":"2026-12-03T11:00:14.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Added."}]}}
+{"timestamp":"2026-12-03T11:00:15.000Z","type":"token_usage_record","payload":{"response_id":"resp_m2","usage":{"input_tokens":5200,"cached_input_tokens":4992,"cache_write_input_tokens":0,"output_tokens":12,"reasoning_output_tokens":0,"total_tokens":5212}}}
+{"timestamp":"2026-12-03T11:00:16.000Z","type":"response_item","payload":{"type":"mess
