@@ -1,0 +1,194 @@
+// API list prices in USD per million tokens. Retrieved 2026-12-07 from the vendors' own pages:
+//
+// Anthropic
+//   https://platform.claude.com/docs/en/about-claude/pricing  (model pricing table, cache multipliers,
+//   long context pricing). Cache writes are 1.25x (5 minute) and 2x (1 hour) of base input on every row
+//   of that table. Cache reads are 0.1x, except 0.025x on Fable/Mythos 5.1 and 5.2 and 0.05x on
+//   Opus 5.5 and Sonnet 5.5.
+//   Claude 3.x models are retired and no longer on that page; their prices come from the launch posts:
+//   https://www.anthropic.com/news/claude-3-family (Opus 3 $15/$75, Sonnet 3 $3/$15, Haiku 3 $0.25/$1.25)
+//   https://www.anthropic.com/news/claude-3-5-sonnet ($3/$15)
+//   https://www.anthropic.com/news/3-5-models-and-computer-use (Haiku 3.5 $0.80/$4)
+//   https://www.anthropic.com/news/claude-3-7-sonnet ($3/$15)
+//
+// OpenAI
+//   https://developers.openai.com/api/docs/pricing  (standard tier, text tokens, short and long context)
+//   Shut-down models are no longer on that page; their prices come from their model pages,
+//   https://developers.openai.com/api/docs/models/<id>  (gpt-5-codex, gpt-5.1-codex, gpt-5.1-codex-max,
+//   gpt-5.1-codex-mini, gpt-5.2-codex, codex-mini-latest, o1, o3-mini, o4-mini).
+//   OpenAI has no cache-write surcharge, so cacheWrite5m = cacheWrite1h = input.
+//
+// Not modelled: batch discounts, fast mode, data-residency multipliers, per-search fees.
+
+/**
+ * @typedef {Object} Price
+ * @property {number} input
+ * @property {number} output
+ * @property {number} cacheRead
+ * @property {number} cacheWrite5m
+ * @property {number} cacheWrite1h
+ * @property {{above:number, input:number, output:number, cacheRead:number, cacheWrite5m:number, cacheWrite1h:number}} [long]
+ *   Prices for a request whose prompt is larger than `above` tokens (the whole request pays them).
+ */
+
+/** Anthropic row: cache writes and reads derive from the base input price. */
+function a(input, output, readMult = 0.1) {
+  return { input, output, cacheRead: input * readMult, cacheWrite5m: input * 1.25, cacheWrite1h: input * 2 };
+}
+
+/** OpenAI row. `cached` undefined = the price list gives no cached-input discount. */
+function o(input, cached, output, long) {
+  const p = { input, output, cacheRead: cached ?? input, cacheWrite5m: input, cacheWrite1h: input };
+  if (long) p.long = { above: 272_000, ...o(long[0], long[1], long[2]) };
+  return p;
+}
+
+/** @type {Object<string, Price>} Keys are model id prefixes. */
+export const PRICES = {
+  // Anthropic, current price list
+  'claude-fable-5-2': a(8, 40, 0.025),
+  'claude-mythos-5-2': a(8, 40, 0.025),
+  'claude-fable-5-1': a(10, 50, 0.025),
+  'claude-mythos-5-1': a(10, 50, 0.025),
+  'claude-fable-5': a(10, 50),
+  'claude-mythos-5': a(10, 50),
+  'claude-opus-5-5': a(4, 20, 0.05),
+  'claude-opus-5': a(5, 25),
+  'claude-opus-4-8': a(5, 25),
+  'claude-opus-4-7': a(5, 25),
+  'claude-opus-4-6': a(5, 25),
+  'claude-opus-4-5': a(5, 25),
+  'claude-opus-4-1': a(15, 75),
+  'claude-opus-4-0': a(15, 75),
+  'claude-opus-4': a(15, 75),
+  'claude-sonnet-5-5': a(2, 10, 0.05),
+  'claude-sonnet-5': a(2, 10),
+  'claude-sonnet-4-6': a(3, 15),
+  'claude-sonnet-4-5': a(3, 15),
+  'claude-sonnet-4-0': a(3, 15),
+  'claude-sonnet-4': a(3, 15),
+  'claude-haiku-5-5': { ...a(0.1, 0.5), long: { above: 100_000, ...a(0.5, 2.5) } },
+  'claude-haiku-4-5': a(1, 5),
+  // Anthropic, retired 3.x models (launch prices)
+  'claude-3-7-sonnet': a(3, 15),
+  'claude-3-5-sonnet': a(3, 15),
+  'claude-3-5-haiku': a(0.8, 4),
+  'claude-3-opus': a(15, 75),
+  'claude-3-sonnet': a(3, 15),
+  'claude-3-haiku': a(0.25, 1.25),
+
+  // OpenAI, current price list (long-context rates apply above 272K input tokens)
+  'gpt-6.2-astra': o(8, 0.4, 40, [16, 0.8, 60]),
+  'gpt-6.2-sol': o(2, 0.1, 10, [4, 0.2, 15]),
+  'gpt-6.1-sol': o(2, 0.1, 10, [4, 0.2, 15]),
+  'gpt-6.1-terra': o(1, 0.05, 5, [2, 0.1, 7.5]),
+  'gpt-6-astra': o(10, 1, 50, [20, 2, 75]),
+  'gpt-6-sol': o(2, 0.2, 10, [4, 0.4, 15]),
+  'gpt-6-luna': o(0.1, 0.01, 0.5, [0.2, 0.02, 0.75]),
+  'gpt-5.6-sol': o(5, 0.5, 30, [10, 1, 45]),
+  'gpt-5.6-terra': o(2, 0.2, 12, [4, 0.4, 18]),
+  'gpt-5.6-luna': o(0.2, 0.02, 1.2, [0.4, 0.04, 1.8]),
+  'gpt-5.5-pro': o(30, undefined, 180, [60, undefined, 270]),
+  'gpt-5.5': o(5, 0.5, 30, [10, 1, 45]),
+  'gpt-5.4-pro': o(30, undefined, 180, [60, undefined, 270]),
+  'gpt-5.4-mini': o(0.75, 0.075, 4.5),
+  'gpt-5.4-nano': o(0.2, 0.02, 1.25),
+  'gpt-5.4': o(2.5, 0.25, 15, [5, 0.5, 22.5]),
+  'gpt-5.3-codex': o(1.75, 0.175, 14),
+  'gpt-5.2-pro': o(21, undefined, 168),
+  'gpt-5.2-codex': o(1.75, 0.175, 14),
+  'gpt-5.2': o(1.75, 0.175, 14),
+  'gpt-5.1-codex-mini': o(0.25, 0.025, 2),
+  'gpt-5.1-codex-max': o(1.25, 0.125, 10),
+  'gpt-5.1-codex': o(1.25, 0.125, 10),
+  'gpt-5.1': o(1.25, 0.125, 10),
+  'gpt-5-codex': o(1.25, 0.125, 10),
+  'gpt-5-mini': o(0.25, 0.025, 2),
+  'gpt-5-nano': o(0.05, 0.005, 0.4),
+  'gpt-5-pro': o(15, undefined, 120),
+  'gpt-5': o(1.25, 0.125, 10),
+  'gpt-4.1-mini': o(0.4, 0.1, 1.6),
+  'gpt-4.1': o(2, 0.5, 8),
+  'gpt-4o-mini': o(0.15, 0.075, 0.6),
+  'gpt-4o': o(2.5, 1.25, 10),
+  'o3-pro': o(20, undefined, 80),
+  'o3-mini': o(1.1, 0.55, 4.4),
+  'o3': o(2, 0.5, 8),
+  'o4-mini': o(1.1, 0.275, 4.4),
+  'o1': o(15, 7.5, 60),
+  'codex-mini-latest': o(1.5, 0.375, 6),
+};
+
+// First match wins. Size words come before 'codex' and 'gpt' so a small model is never priced as a flagship.
+const FAMILIES = [
+  [/fable/, 'claude-fable-5-2'],
+  [/mythos/, 'claude-mythos-5-2'],
+  [/opus/, 'claude-opus-5-5'],
+  [/sonnet/, 'claude-sonnet-5-5'],
+  [/haiku/, 'claude-haiku-5-5'],
+  [/claude/, 'claude-sonnet-5-5'],
+  [/astra/, 'gpt-6.2-astra'],
+  [/sol\b/, 'gpt-6.2-sol'],
+  [/terra/, 'gpt-6.1-terra'],
+  [/luna/, 'gpt-6-luna'],
+  [/nano/, 'gpt-5.4-nano'],
+  [/mini/, 'gpt-5.4-mini'],
+  [/(^|-)pro(-|$)/, 'gpt-5.5-pro'],
+  [/codex/, 'gpt-5.3-codex'],
+  [/^o\d/, 'o3'],
+  [/gpt/, 'gpt-6.2-sol'],
+];
+const DEFAULT_MODEL = 'claude-sonnet-5-5';
+
+// A prefix only counts when what follows is decoration (date stamp, '[1m]', '@date', '-v1:0', '-latest'),
+// not another version number or size: 'claude-opus-4-9' is not Opus 4, 'gpt-5.5-mini' is not gpt-5.5.
+const OTHER_MODEL = /^-\d{1,2}(?!\d)|(^|-)(mini|nano|pro)(-|$)/;
+
+const resolved = new Map();
+
+/** @returns {{key:string, known:boolean}} */
+function resolve(model, table) {
+  const cacheable = table === PRICES;
+  const hit = cacheable && resolved.get(model);
+  if (hit) return hit;
+  const lower = String(model ?? '').toLowerCase();
+  // Drop provider prefixes such as 'us.anthropic.' or 'openai/'.
+  const id = /(claude|gpt|codex|\bo\d)[^\s/]*/.exec(lower)?.[0] ?? lower;
+  let key = '';
+  for (const k of Object.keys(table)) {
+    if (k.length <= key.length || !id.startsWith(k)) continue;
+    const rest = id.slice(k.length);
+    if (rest === '' || (/^[-@[:]/.test(rest) && !OTHER_MODEL.test(rest))) key = k;
+  }
+  let out;
+  if (key) out = { key, known: true };
+  else {
+    const fam = FAMILIES.find(([re, k]) => re.test(id) && table[k]);
+    out = { key: fam ? fam[1] : table[DEFAULT_MODEL] ? DEFAULT_MODEL : Object.keys(table)[0], known: false };
+  }
+  if (cacheable) resolved.set(model, out);
+  return out;
+}
+
+/**
+ * Price of a model. Longest-prefix match on the id, then the model family, then a default.
+ * `known` is false for the two fallbacks; `pricedAs` is the table key that was used.
+ * @param {string} model
+ * @param {number} [promptTokens] Prompt size of the request; selects long-context prices where a model has them.
+ * @param {Object<string, Price>} [table]
+ * @returns {{input:number, output:number, cacheRead:number, cacheWrite5m:number, cacheWrite1h:number, known:boolean, pricedAs:string}}
+ */
+export function priceFor(model, promptTokens = 0, table = PRICES) {
+  const { key, known } = resolve(model, table);
+  const base = table[key];
+  const p = base.long && promptTokens > base.long.above ? base.long : base;
+  return {
+    input: p.input,
+    output: p.output,
+    cacheRead: p.cacheRead,
+    cacheWrite5m: p.cacheWrite5m,
+    cacheWrite1h: p.cacheWrite1h,
+    known,
+    pricedAs: key,
+  };
+}

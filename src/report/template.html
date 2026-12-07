@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>tokenflame report</title>
+<script>document.documentElement.dataset.theme = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';</script>
+<style>/*__TF_STYLE__*/</style>
+</head>
+<body>
+<a class="skip" href="#flame">Skip to the flame graph</a>
+
+<header class="top">
+  <div class="brand">
+    <svg class="mark" viewBox="0 0 28 28" width="28" height="28" aria-hidden="true">
+      <rect class="mark-a" x="1" y="2" width="26" height="7" rx="1.5"/>
+      <rect class="mark-b" x="1" y="10.5" width="16" height="7" rx="1.5"/>
+      <rect class="mark-c" x="18.5" y="10.5" width="8.5" height="7" rx="1.5"/>
+      <rect class="mark-b" x="1" y="19" width="9" height="7" rx="1.5"/>
+      <rect class="mark-c" x="11.5" y="19" width="5.5" height="7" rx="1.5"/>
+    </svg>
+    <span class="wordmark">tokenflame</span>
+  </div>
+  <p class="period"><span id="period"></span><span id="sources" class="sources"></span></p>
+  <div class="badges" id="badges"></div>
+  <div class="top-actions">
+    <button id="theme-btn" type="button" class="btn">Light theme</button>
+    <button id="share-btn" type="button" class="btn btn-primary">Share card</button>
+  </div>
+</header>
+
+<main>
+  <noscript><p class="notice">This report draws its charts with JavaScript. Enable it for this file to see them.</p></noscript>
+
+  <section class="headline" aria-labelledby="h-summary">
+    <h1 id="h-summary" class="sr-only">Where the tokens went</h1>
+    <div class="headline-top">
+      <dl class="figures">
+        <div class="fig fig-main"><dt>API-equivalent cost</dt><dd id="f-cost"></dd></div>
+        <div class="fig"><dt>tokens processed</dt><dd id="f-tokens"></dd></div>
+        <div class="fig"><dt>of the cost was carried context</dt><dd id="f-carry"></dd></div>
+        <div class="fig"><dt>avoidable <span class="est">estimate</span></dt><dd id="f-avoid"></dd></div>
+      </dl>
+      <div class="notes">
+        <p class="price-note" id="price-note"></p>
+        <details id="warnings" class="warnings" hidden><summary></summary><ul></ul></details>
+      </div>
+    </div>
+    <div id="kinds-bar" class="kbar kbar-wide" role="img"></div>
+    <ul id="kinds-legend" class="kinds-legend"></ul>
+  </section>
+
+  <section id="empty" class="empty" hidden>
+    <h2>No requests in this period</h2>
+    <p>tokenflame found no API requests to analyse. Run it again with a wider period or without a project filter. To see what a report looks like, run <code>tokenflame --demo</code>.</p>
+  </section>
+
+  <section id="flame" class="flame" aria-labelledby="h-flame">
+    <h2 id="h-flame" class="sr-only">Flame graph</h2>
+    <div class="flame-head">
+      <div class="tabs" role="group" aria-label="Group the cost by" id="tabs"></div>
+      <div class="tools">
+        <div class="seg" role="group" aria-label="Box width shows">
+          <span class="seg-label" aria-hidden="true">Width</span>
+          <button type="button" id="w-cost" aria-pressed="true">Cost</button>
+          <button type="button" id="w-tokens" aria-pressed="false">Tokens</button>
+        </div>
+        <label class="search"><span class="sr-only">Search box names</span>
+          <input id="search" type="search" placeholder="Search names" autocomplete="off" spellcheck="false">
+        </label>
+        <button type="button" id="reset" class="btn">Reset</button>
+      </div>
+    </div>
+    <div class="flame-body">
+      <div class="chart-col">
+        <div class="crumb-row">
+          <nav class="crumbs" id="crumbs" aria-label="Zoom path"></nav>
+          <p id="search-info" class="search-info" role="status"></p>
+        </div>
+        <div class="chart-wrap" id="chart-wrap">
+          <canvas id="chart" tabindex="0" role="application" aria-describedby="chart-help"
+            aria-label="Flame graph. Arrow keys move between boxes, Enter zooms in, Escape zooms out. The same data follows as a table."></canvas>
+          <div class="hover-box" id="hover-box" hidden></div>
+          <div class="sel-box" id="sel-box" hidden></div>
+        </div>
+        <p class="chart-help" id="chart-help">Each box is something that sat in the context; its width is what it cost. Click a box to zoom in, press Escape to zoom out. Totals are measured from usage data; how a total is split between boxes is an <span class="est">estimate</span>.</p>
+        <details class="legend-wrap" id="legend-wrap" open>
+          <summary>Categories</summary>
+          <div class="legend" id="legend"></div>
+        </details>
+        <details class="top-items" id="top-items">
+          <summary>Top items in this view, as a table</summary>
+          <div class="table-scroll" tabindex="0" role="region" aria-label="Top items">
+            <table class="data" id="top-table">
+              <thead><tr><th scope="col" class="num">#</th><th scope="col">Item</th><th scope="col" class="num">Cost</th><th scope="col" class="num">Share</th><th scope="col"><span class="sr-only">Show in graph</span></th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </details>
+      </div>
+      <aside class="panel" id="panel" aria-label="Selected box"></aside>
+    </div>
+    <p id="live" class="sr-only" aria-live="polite"></p>
+  </section>
+
+  <section id="fixes" class="block" aria-labelledby="h-fixes">
+    <h2 id="h-fixes">What to fix</h2>
+    <p class="block-note">Ranked by what each would have saved. Every saving is an <span class="est">estimate</span>: the period replayed without the problem.</p>
+    <ol id="insights" class="insights"></ol>
+  </section>
+
+  <section class="block trends" id="trends">
+    <div class="trend" id="days-block">
+      <h2>Cost per day</h2>
+      <div id="days" class="days"></div>
+      <ul id="days-legend" class="kinds-legend kinds-legend-compact"></ul>
+    </div>
+    <div class="trend" id="limits-block" hidden>
+      <h2>Rate limit used</h2>
+      <div id="limits" class="limits"></div>
+      <ul id="limits-legend" class="line-legend"></ul>
+    </div>
+  </section>
+
+  <section id="sessions-block" class="block" aria-labelledby="h-sessions">
+    <h2 id="h-sessions">Sessions</h2>
+    <div class="table-scroll" tabindex="0" role="region" aria-labelledby="h-sessions">
+      <table class="data" id="sessions">
+        <thead><tr>
+          <th scope="col">Project</th>
+          <th scope="col">First prompt</th>
+          <th scope="col">Started</th>
+          <th scope="col" class="num"><button type="button" class="sort" data-sort="requests">Requests</button></th>
+          <th scope="col" class="num"><button type="button" class="sort" data-sort="cost">Cost</button></th>
+          <th scope="col" class="num"><button type="button" class="sort" data-sort="peakContext">Peak context</button></th>
+          <th scope="col" class="num">Subagents</th>
+          <th scope="col">Models</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <button type="button" id="sessions-more" class="btn" hidden></button>
+  </section>
+</main>
+
+<footer class="foot">
+  <p id="foot-gen"></p>
+  <p>This file is self-contained: it loads nothing and sends nothing. Source: github.com/ardaemirokutan/tokenflame</p>
+</footer>
+
+<div id="tip" class="tip" role="tooltip" hidden></div>
+<script type="application/json" id="tf-data">__TF_DATA__</script>
+<script>/*__TF_APP__*/</script>
+</body>
+</html>

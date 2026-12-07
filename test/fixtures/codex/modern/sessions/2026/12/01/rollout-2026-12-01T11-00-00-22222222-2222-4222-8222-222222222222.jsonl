@@ -1,0 +1,5 @@
+{"timestamp":"2026-12-01T11:00:01.000Z","ordinal":0,"type":"session_meta","payload":{"session_id":"22222222-2222-4222-8222-222222222222","id":"22222222-2222-4222-8222-222222222222","timestamp":"2026-12-01T11:00:00.000Z","cwd":"/home/dev/acme-api","originator":"codex_cli","cli_version":"0.172.0","source":"cli","thread_source":"user"}}
+{"timestamp":"2026-12-01T11:00:02.000Z","ordinal":1,"type":"event_msg","payload":{"type":"item_completed","item":{"type":"EnteredReviewMode","id":"rv_1"}}}
+{"timestamp":"2026-12-01T11:00:03.000Z","ordinal":2,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Review my changes"}],"internal_chat_message_metadata_passthrough":{"content_item_kinds":["unknown"]}}}
+{"timestamp":"2026-12-01T11:00:04.000Z","ordinal":3,"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"No issues found."}],"internal_chat_message_metadata_passthrough":{"content_item_kinds":["unknown"]}}}
+{"timestamp":"2026-12-01T11:00:05.000Z","ordinal":4,"type":"event_msg","payload":{"type":"task_complete","turn_id":"turn-1"}}

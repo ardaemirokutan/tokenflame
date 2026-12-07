@@ -1,0 +1,247 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { buildDemoClaude, writeDemoClaude } from '../scripts/make-demo-data.js';
+import { parseClaude } from '../src/parsers/claude.js';
+
+const FIX = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'claude');
+const parsed = parseClaude({ dir: join(FIX, 'projects') });
+const thread = async (session, id = 'main') => (await parsed).threads.find((t) => t.sessionId.startsWith(session) && t.threadId === id);
+const label = (items) => items.map((i) => [i.cat, i.tool, i.target]);
+const promptSize = (r) => r.usage.input + r.usage.cacheRead + r.usage.cacheWrite5m + r.usage.cacheWrite1h;
+
+test('block lines sharing a message id become one request', async () => {
+  const t = await thread('1111');
+  assert.equal(t.requests.length, 5);
+  const [r0, r1] = t.requests;
+  assert.equal(r0.ts, Date.parse('2026-11-30T09:00:05.000Z'));
+  assert.equal(r0.model, 'claude-opus-5-5');
+  assert.deepEqual(r0.usage, { input: 4, cacheRead: 0, cacheWrite5m: 200, cacheWrite1h: 800, output: 120, thinking: 50 });
+  // The Bash call is logged after the Read result but belongs to the same API call.
+  assert.deepEqual(r0.outputs, [
+    { kind: 'thinking', chars: 40 },
+    { kind: 'text', chars: 30 },
+    { kind: 'call', tool: 'Read', target: '/home/dev/acme-shop/src/cart/totals.ts', chars: 54 },
+    { kind: 'call', tool: 'Bash', target: 'npm test -- --run test/cart.test.ts', chars: 87 },
+  ]);
+  assert.deepEqual(label(r1.added), [
+    ['file', 'Read', '/home/dev/acme-shop/src/cart/totals.ts'],
+    ['shell', 'Bash', 'npm test -- --run test/cart.test.ts'],
+  ]);
+  assert.equal(r1.added[1].chars, '1 failed, 3 passed'.length);
+});
+
+test('tool results map to categories and carry a signature', async () => {
+  const r2 = (await thread('1111')).requests[2];
+  assert.deepEqual(label(r2.added), [
+    ['search', 'Grep', 'roundCents'],
+    ['mcp', 'github', 'list_issues'],
+    ['web', 'WebFetch', 'https://docs.example.com/rounding'],
+    ['subagent', 'Agent', 'Explore'],
+    ['skill', 'Skill', 'review'],
+    ['skill', 'Skill', 'review'], // the skill body that follows the call
+    ['other', 'TodoWrite', ''],
+    ['other', 'unknown', ''], // result whose call was never logged
+    ['image', 'unknown', ''],
+  ]);
+  assert.equal(r2.added[5].chars, 'Review the diff for risky changes.'.length);
+  for (const item of r2.added.slice(0, 8)) assert.match(item.sig, /^\d+:[0-9a-z]+$/);
+  assert.equal(r2.added[8].sig, undefined);
+  assert.ok(r2.added[8].chars > 0);
+  const calls = (await thread('1111')).requests[1].outputs;
+  assert.deepEqual(calls.map((c) => [c.kind, c.tool, c.target]), [
+    ['call', 'Grep', 'roundCents'],
+    ['call', 'github', 'list_issues'],
+    ['call', 'WebFetch', 'https://docs.example.com/rounding'],
+    ['call', 'Agent', 'Explore'],
+    ['call', 'Skill', 'review'],
+    ['call', 'TodoWrite', ''],
+  ]);
+});
+
+test('attachments are sized from what was rendered into the context', async () => {
+  const r0 = (await thread('1111')).requests[0];
+  assert.deepEqual(r0.added, [
+    { cat: 'hook', tool: 'SessionStart', target: 'SessionStart:startup', chars: 79 },
+    // 79 rendered characters shared 30:10 between the two instruction files
+    { cat: 'memory', tool: 'CLAUDE.md', target: '/home/dev/acme-shop/CLAUDE.md', chars: 59 },
+    { cat: 'memory', tool: 'rules.md', target: '/home/dev/.claude/rules.md', chars: 20 },
+    { cat: 'memory', tool: 'skill listing', target: '', chars: 59 },
+    { cat: 'memory', tool: 'MCP instructions', target: 'github', chars: 61 },
+    { cat: 'memory', tool: 'MCP instructions', target: 'postgres', chars: 19 },
+    { cat: 'user', tool: 'prompt', target: '', chars: 31 },
+  ]);
+  // The PreToolUse hook line has no `rendered` field: nothing reached the model, so no item.
+  assert.ok(!r0.added.some((i) => i.tool === 'PreToolUse'));
+});
+
+test('turns advance on real prompts only', async () => {
+  const t = await thread('1111');
+  assert.equal(t.title, 'Fix the cart total rounding bug');
+  assert.deepEqual(t.requests.map((r) => r.turn), [0, 0, 0, 1, 2]);
+  assert.deepEqual(t.requests.map((r) => r.turnTitle), [
+    'Fix the cart total rounding bug',
+    'Fix the cart total rounding bug',
+    'Fix the cart total rounding bug',
+    'Now add a test for negative totals', // tags and the system reminder are stripped, one line
+    'Continue with the changelog',
+  ]);
+  // A reminder, a typed prompt with an image, and a prompt queued while the model was working.
+  assert.deepEqual(label(t.requests[3].added), [
+    ['hook', 'system-reminder', ''],
+    ['hook', 'system-reminder', ''],
+    ['user', 'prompt', ''],
+    ['image', 'pasted', ''],
+    ['user', 'prompt', ''],
+  ]);
+  const workflow = await thread('3333', 'w1');
+  assert.deepEqual(workflow.requests.map((r) => r.turn), [0, 1]);
+  assert.equal((await thread('6666')).title, '[image]');
+});
+
+test('a compaction marker flags the next request and drops what was summarised', async () => {
+  const t = await thread('1111');
+  assert.deepEqual(t.requests.map((r) => r.compacted === true), [false, false, false, false, true]);
+  // The /compact command and the summary itself are not items; what was attached afterwards is.
+  assert.deepEqual(label(t.requests[4].added), [
+    ['memory', 'CLAUDE.md', '/home/dev/acme-shop/src/CLAUDE.md'],
+    ['user', 'prompt', ''],
+  ]);
+});
+
+test('bad lines, unknown types and synthetic messages are skipped', async () => {
+  const { stats, warnings } = await parsed;
+  assert.deepEqual(stats, { files: 6, lines: 67, badLines: 2, requests: 17 });
+  assert.deepEqual(warnings, ['Claude Code: 2 unreadable lines skipped']);
+  const t = await thread('1111');
+  assert.ok(t.requests.every((r) => r.model !== '<synthetic>'));
+  // Older versions repeat a partial usage on early block lines; the final numbers win.
+  assert.equal(t.requests[2].usage.output, 25);
+  assert.equal(t.requests[2].usage.thinking, 10);
+});
+
+test('cache writes are split into 5 minute and 1 hour', async () => {
+  const u = (await thread('1111')).requests.map((r) => [r.usage.cacheWrite5m, r.usage.cacheWrite1h]);
+  assert.deepEqual(u.slice(0, 3), [
+    [200, 800],
+    [300, 0], // no split logged: everything counts as 5 minute
+    [0, 250],
+  ]);
+});
+
+test('inline sidechain lines become their own threads', async () => {
+  const all = (await parsed).threads.filter((t) => t.sessionId.startsWith('2222'));
+  assert.deepEqual(all.map((t) => t.threadId).sort(), ['abc123', 'main', 'sidechain-1']);
+  const main = await thread('2222');
+  assert.equal(main.requests.length, 2);
+  assert.deepEqual(label(main.requests[1].added), [
+    ['subagent', 'Task', 'Explore'],
+    ['subagent', 'Task', 'general-purpose'],
+  ]);
+  const side = await thread('2222', 'sidechain-1');
+  assert.equal(side.isSubagent, true);
+  assert.equal(side.agentType, 'Explore'); // recovered from the parent's Task call
+  assert.equal(side.title, 'Find all usages of formatPrice.');
+  assert.deepEqual(side.requests.map((r) => label(r.added)), [[['user', 'task prompt', '']], [['search', 'Grep', 'formatPrice']]]);
+  const named = await thread('2222', 'abc123');
+  assert.equal(named.agentType, 'general-purpose');
+  assert.equal(named.requests.length, 1);
+});
+
+test('subagent files are threads of their session, described by the meta file', async () => {
+  const main = await thread('3333');
+  assert.equal(main.isSubagent, false);
+  assert.equal(main.agentType, null);
+  const agent = await thread('3333', 'a1b2c3');
+  assert.equal(agent.sessionId, '33333333-3333-4333-8333-333333333333');
+  assert.equal(agent.isSubagent, true);
+  assert.equal(agent.agentType, 'general-purpose');
+  assert.equal(agent.title, 'Audit rate limiter');
+  assert.equal(agent.project, '/home/dev/acme-api'); // not the worktree the agent ran in
+  assert.deepEqual(label(agent.requests[0].added), [
+    ['user', 'task prompt', ''],
+    ['hook', 'SubagentStart', 'SubagentStart'],
+  ]);
+  const workflow = await thread('3333', 'w1');
+  assert.equal(workflow.agentType, 'unknown'); // no meta file and no Agent call to learn it from
+  assert.equal(workflow.title, 'Summarise the open pull requests.');
+});
+
+test('project comes from cwd, else from the folder name, and can be filtered', async () => {
+  assert.equal((await thread('1111')).project, '/home/dev/acme-shop');
+  assert.equal((await thread('6666')).project, '/home/dev/acme/docs'); // no cwd logged: lossy decode
+  const { threads } = await parseClaude({ dir: join(FIX, 'projects'), project: 'ACME-API' });
+  assert.deepEqual(threads.map((t) => t.threadId).sort(), ['a1b2c3', 'main', 'w1']);
+  assert.ok(threads.every((t) => t.project === '/home/dev/acme-api'));
+});
+
+test('a resumed session that repeats earlier lines counts every API call once', async () => {
+  const { threads, stats } = await parseClaude({ dir: join(FIX, 'resume', 'projects') });
+  assert.equal(stats.files, 2);
+  assert.equal(stats.requests, 3);
+  assert.equal(threads.length, 1);
+  assert.equal(threads[0].sessionId, '55555555-5555-4555-8555-555555555555');
+  assert.deepEqual(threads[0].requests.map((r) => r.turn), [0, 1, 2]);
+});
+
+test('the default directory honours CLAUDE_CONFIG_DIR, including a comma separated list', async () => {
+  const before = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = `${FIX}, ${join(FIX, 'resume')}`;
+  try {
+    const { threads } = await parseClaude();
+    assert.equal(threads.length, 9);
+  } finally {
+    if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = before;
+  }
+});
+
+test('the demo generator is deterministic and the parser finds what it reports', async () => {
+  const demo = buildDemoClaude();
+  assert.deepEqual(buildDemoClaude().files, demo.files);
+  assert.ok(demo.bytes < 6_000_000, `demo is ${demo.bytes} bytes`);
+  assert.ok(demo.requests >= 2500 && demo.requests <= 4000, `demo has ${demo.requests} requests`);
+  assert.equal(demo.threads.filter((t) => t.isSubagent).length, 25);
+  assert.equal(demo.idleGaps, 8);
+  assert.equal(demo.compactions, 2);
+
+  const root = await mkdtemp(join(tmpdir(), 'tokenflame-demo-'));
+  try {
+    writeDemoClaude(root);
+    const { threads, stats, warnings } = await parseClaude({ dir: join(root, 'projects') });
+    assert.deepEqual(warnings, []);
+    assert.equal(stats.badLines, 0);
+    assert.equal(stats.requests, demo.requests);
+    const key = (t) => `${t.sessionId} ${t.threadId} ${t.isSubagent} ${t.agentType} ${t.project} ${t.requests.length ?? t.requests}`;
+    assert.deepEqual(threads.map(key).sort(), demo.threads.map(key).sort());
+
+    let compacted = 0;
+    let coldStarts = 0;
+    for (const t of threads) {
+      const want = demo.threads.find((d) => d.sessionId === t.sessionId && d.threadId === t.threadId);
+      assert.equal(Math.max(...t.requests.map(promptSize)), want.peak);
+      t.requests.forEach((r, i) => {
+        if (r.compacted) compacted++;
+        if (!i) return;
+        const prev = t.requests[i - 1];
+        if (r.usage.cacheRead === 0) coldStarts++;
+        else if (!r.compacted) assert.equal(r.usage.cacheRead, promptSize(prev)); // a cache hit reads the previous prompt
+        // The prompt grows by the previous output plus exactly what was logged in between.
+        const logged = r.added.reduce((s, item) => s + Math.ceil(item.chars / 3), 0);
+        if (!r.compacted) assert.equal(promptSize(r) - promptSize(prev) - prev.usage.output, logged);
+      });
+    }
+    assert.equal(compacted, 2);
+    assert.equal(coldStarts, 8);
+    assert.ok(threads.some((t) => t.requests.length >= 600 && Math.max(...t.requests.map(promptSize)) > 165_000));
+
+    const later = await parseClaude({ dir: join(root, 'projects'), since: Date.now() + 60_000 });
+    assert.equal(later.threads.length, 0);
+    assert.equal(later.warnings.length, 1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
