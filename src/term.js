@@ -18,11 +18,23 @@ export function fmtPct(share) {
   return (p > 0 && p < 1 ? '<1' : String(Math.round(p))) + '%';
 }
 
+/** Transcript text (model names, paths in notes) must not be able to drive the terminal. */
+export function cleanText(s) {
+  return String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ');
+}
+
+// Local calendar dates, the same days the report groups by.
 function period(meta) {
-  if (meta.demo) return 'demo data';
-  const day = (ms) => new Date(ms).toISOString().slice(0, 10);
-  if (meta.since == null) return 'all history';
-  return `${day(meta.since)} to ${day(meta.until ?? Date.parse(meta.generatedAt))}`;
+  const day = (ms) => {
+    const d = new Date(ms);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+  const span =
+    meta.since != null && meta.until != null ? `${day(meta.since)} to ${day(meta.until)}`
+    : meta.since != null ? `since ${day(meta.since)}`
+    : meta.until != null ? `until ${day(meta.until)}`
+    : 'all history';
+  return meta.demo ? (span === 'all history' ? 'demo data' : `demo data, ${span}`) : span;
 }
 
 /**
@@ -38,7 +50,7 @@ export function renderSummary(data, { color = false, width = 80, top = 6 } = {})
   const lines = [];
 
   lines.push('');
-  lines.push(`  ${flame(bold('tokenflame'))}  ${dim(`${period(data.meta)} · ${data.meta.sources.join(' + ') || 'no sources'}`)}`);
+  lines.push(`  ${flame(bold('tokenflame'))}  ${dim(`${period(data.meta)} · ${cleanText(data.meta.sources.join(' + ')) || 'no sources'}`)}`);
   lines.push('');
   lines.push(
     `  ${bold(fmtMoney(t.cost))} ${dim('API-equivalent')}   ${bold(fmtTokens(tokens))} ${dim('tokens')}   ` +
@@ -46,7 +58,7 @@ export function renderSummary(data, { color = false, width = 80, top = 6 } = {})
   );
   const carry = t.cost ? t.costByKind.carry / t.cost : 0;
   lines.push(
-    `  ${warm(fmtPct(carry))} of spend was context carried from earlier turns · cache hit rate ${fmtPct(t.cacheHitRate)}` +
+    `  ${warm(fmtPct(carry))} of spend was context carried over from earlier requests ${dim('(estimate)')} · cache hit rate ${fmtPct(t.cacheHitRate)}` +
       (t.avoidableCost > 0 ? ` · about ${warm(fmtPct(t.avoidableShare))} looks avoidable ${dim('(estimate)')}` : '')
   );
 
@@ -62,7 +74,7 @@ export function renderSummary(data, { color = false, width = 80, top = 6 } = {})
       const share = t.cost ? cost / t.cost : 0;
       const fill = Math.max(1, Math.round(share * barW));
       const bar = flame('█'.repeat(fill)) + dim('░'.repeat(barW - fill));
-      const label = data.cats?.[id]?.label ?? id;
+      const label = cleanText(data.cats?.[id]?.label ?? id);
       lines.push(`  ${bar} ${fmtPct(share).padStart(4)}  ${fmtMoney(cost).padStart(10)}  ${label}`);
     }
   }
@@ -72,14 +84,14 @@ export function renderSummary(data, { color = false, width = 80, top = 6 } = {})
     lines.push('');
     lines.push(`  ${bold('What to fix')} ${dim('(estimated savings)')}`);
     fixes.forEach((ins, i) => {
-      lines.push(`  ${i + 1}. ${warm(fmtMoney(ins.savings).padStart(8))}  ${ins.title}`);
-      lines.push(`     ${dim(ins.fix)}`);
+      lines.push(`  ${i + 1}. ${warm(fmtMoney(ins.savings).padStart(8))}  ${cleanText(ins.title)}`);
+      lines.push(`     ${dim(cleanText(ins.fix))}`);
     });
   }
 
   if (data.warnings?.length) {
     lines.push('');
-    lines.push(dim(`  ${data.warnings.length} note${data.warnings.length > 1 ? 's' : ''}, first: ${data.warnings[0]}`));
+    lines.push(dim(`  ${data.warnings.length} note${data.warnings.length > 1 ? 's' : ''}, first: ${cleanText(data.warnings[0])}`));
   }
   return lines.join('\n');
 }

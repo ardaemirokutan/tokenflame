@@ -1,8 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseArgs, parseWhen, defaultReportPath } from '../src/cli.js';
+import { parseArgs, parseWhen, defaultReportPath, writePrivate } from '../src/cli.js';
+import { mkdtemp, readFile, stat, symlink, writeFile, chmod } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { redactThreads } from '../src/redact.js';
-import { renderSummary, fmtMoney, fmtTokens, fmtPct } from '../src/term.js';
+import { renderSummary, cleanText, fmtMoney, fmtTokens, fmtPct } from '../src/term.js';
 
 test('parseArgs reads flags, values and = form', () => {
   assert.deepEqual(parseArgs(['--since', '30d', '--no-open', '--agent=codex', '-h']), {
@@ -13,6 +16,9 @@ test('parseArgs reads flags, values and = form', () => {
 test('parseArgs rejects unknown options, missing values and bad agents', () => {
   assert.throws(() => parseArgs(['--nope']), /Unknown option/);
   assert.throws(() => parseArgs(['--since']), /needs a value/);
+  assert.throws(() => parseArgs(['--out', '--redact']), /--out needs a value/, 'a flag is never taken as a value');
+  assert.deepEqual(parseArgs(['--out=--odd.html', '--redact']), { out: '--odd.html', redact: true });
+  assert.throws(() => parseArgs(['--redact=no']), /does not take a value/);
   assert.throws(() => parseArgs(['--agent', 'cursor']), /claude, codex or all/);
   assert.throws(() => parseArgs(['report.html']), /Unexpected argument/);
 });
@@ -23,6 +29,9 @@ test('parseWhen handles relative spans and dates', () => {
   assert.equal(parseWhen('24h', now), now - 86400e3);
   assert.equal(parseWhen('2w', now), now - 14 * 86400e3);
   assert.equal(parseWhen('2026-12-01T00:00:00Z', now), Date.UTC(2026, 11, 1));
+  // A bare date is a local calendar day: its first millisecond, or its last when it ends a period.
+  assert.equal(parseWhen('2026-12-01', now), new Date(2026, 11, 1).getTime());
+  assert.equal(parseWhen('2026-12-01', now, { end: true }), new Date(2026, 11, 2).getTime() - 1);
   assert.throws(() => parseWhen('soon', now), /Cannot read/);
 });
 
@@ -42,20 +51,40 @@ const thread = () => ({
   }],
 });
 
-test('redactThreads hides paths, commands and prompts, keeps structure, is consistent', () => {
-  const input = [thread()];
-  const [out] = redactThreads(input, 'salt');
-  const text = JSON.stringify(out);
-  for (const secret of ['acme-shop', 'cart.ts', 'npm test', 'checkout']) assert.ok(!text.includes(secret), secret);
-  const [prompt, file, shell, mcp] = out.requests[0].added;
+test('redactThreads hides everything the transcript defines, keeps product names, never merges two texts', () => {
+  const input = [thread(), { ...thread(), sessionId: 's2', project: '/home/dev/acme-api', agentType: 'my-private-agent', isSubagent: true, threadId: 'abc123' }];
+  input[0].requests[0].added.push({ cat: 'memory', tool: 'team-rules.md', target: '/home/dev/acme-shop/team-rules.md', chars: 10, sig: '10:abc' });
+  input[0].requests[0].model = 'acme-internal-model';
+  input[0].requests[0].outputs.push({ kind: 'call', tool: 'acme_tracker', target: 'create_ticket', chars: 5 });
+  const [out, sub] = redactThreads(input);
+  const text = JSON.stringify([out, sub]);
+  for (const secret of ['acme', 'cart.ts', 'npm test', 'checkout', 'team-rules', 'github', 'search_issues', 'my-private-agent', 'create_ticket', '10:abc']) {
+    assert.ok(!text.includes(secret), secret);
+  }
+  const [prompt, file, shell, mcp, memory] = out.requests[0].added;
+  assert.equal(prompt.tool, 'prompt');
   assert.equal(prompt.target, '');
-  assert.match(file.target, /^file-[0-9a-f]{6}\.ts$/);
-  assert.match(shell.target, /^shell-[0-9a-f]{6}$/);
-  assert.equal(mcp.target, 'search_issues');
+  assert.equal(file.tool, 'Read', 'product tool names stay');
+  assert.match(file.target, /^file-\d+\.ts$/);
+  assert.equal(shell.tool, 'Bash');
+  assert.match(shell.target, /^shell-\d+$/);
+  assert.match(mcp.tool, /^server-\d+$/);
+  assert.match(mcp.target, /^mcp-\d+$/);
+  assert.match(memory.tool, /^memory-\d+$/);
+  assert.match(out.requests[0].model, /^model-\d+$/, 'a model id without a list price is transcript-defined');
+  assert.equal(sub.requests[0].model, 'claude-sonnet-5-5');
   assert.equal(out.requests[0].outputs[0].target, file.target, 'same path gives the same placeholder');
   assert.equal(out.requests[0].turnTitle, '');
+  assert.notEqual(out.project, sub.project);
+  assert.notEqual(out.sessionId, sub.sessionId);
+  assert.match(sub.agentType, /^agent-\d+$/);
+  assert.equal(out.agentType, null);
   assert.equal(input[0].project, '/home/dev/acme-shop', 'input untouched');
-  assert.notEqual(redactThreads(input, 'other')[0].project, out.project, 'salt changes placeholders');
+});
+
+test('redaction placeholders are collision-free for many distinct inputs', () => {
+  const many = Array.from({ length: 5000 }, (_, i) => ({ ...thread(), sessionId: 'id' + i, requests: [] }));
+  assert.equal(new Set(redactThreads(many).map((t) => t.sessionId)).size, 5000);
 });
 
 test('formatters', () => {
@@ -85,7 +114,7 @@ test('renderSummary shows the headline, top categories and fixes without colour 
   const out = renderSummary(data);
   assert.ok(!out.includes('\x1b['));
   assert.match(out, /\$100\.00 API-equivalent/);
-  assert.match(out, /70% of spend was context carried/);
+  assert.match(out, /70% of spend was context carried over from earlier requests \(estimate\)/);
   assert.match(out, /about 23% looks avoidable \(estimate\)/);
   assert.match(out, /40%\s+\$40\.00\s+System prompt & tool definitions/);
   assert.match(out, /1\.\s+\$9\.80\s+8 cold-cache resumes/);
@@ -98,4 +127,22 @@ test('default report path is private to the user, never the shared temp director
   const p = defaultReportPath({}, 'linux');
   assert.match(p, /\.cache[\\/]tokenflame[\\/]report\.html$/);
   assert.ok(!p.startsWith('/tmp'));
+});
+
+test('writePrivate replaces a symlink instead of following it and never keeps loose permissions', { skip: process.platform === 'win32' }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'tf-test-'));
+  const victim = join(dir, 'victim.txt');
+  const report = join(dir, 'report.html');
+  await writeFile(victim, 'untouched');
+  await symlink(victim, report);
+  await writePrivate(report, 'new report');
+  assert.equal(await readFile(victim, 'utf8'), 'untouched');
+  assert.equal(await readFile(report, 'utf8'), 'new report');
+  await chmod(report, 0o644);
+  await writePrivate(report, 'again');
+  assert.equal((await stat(report)).mode & 0o777, 0o600);
+});
+
+test('terminal output strips control characters from transcript text', () => {
+  assert.equal(cleanText('bad\x1b[2Jname\u0007'), 'bad [2Jname ');
 });

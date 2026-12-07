@@ -1,7 +1,8 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -13,14 +14,14 @@ Usage
 
 Options
   --since <when>      Start of the period: 7d, 24h, 2w or a date like 2026-12-01 (default: 7d)
-  --until <when>      End of the period, same formats (default: now)
+  --until <when>      End of the period, same formats; a date includes that whole day (default: now)
   --all               Analyse everything on disk
   --project <text>    Only projects whose path contains <text>
   --agent <name>      claude, codex or all (default: all)
   --out <file>        Where to write the HTML report (default: ~/.cache/tokenflame/report.html)
   --no-open           Do not open the report in the browser
   --json              Print the report data as JSON instead of writing HTML
-  --redact            Replace file paths, commands and prompt text with placeholders
+  --redact            Replace file paths, commands, prompt text and custom names with placeholders
   --demo              Run on the bundled synthetic data
   --claude-dir <dir>  Claude Code projects directory (default: ~/.claude/projects)
   --codex-dir <dir>   Codex sessions directory (default: ~/.codex/sessions)
@@ -43,10 +44,16 @@ export function parseArgs(argv) {
     if (!a.startsWith('--')) throw new Error(`Unexpected argument: ${a}`);
     let [name, value] = a.slice(2).split(/=(.*)/s);
     if (BOOL_FLAGS.has(name)) {
+      if (value !== undefined) throw new Error(`--${name} does not take a value`);
       o[name] = true;
     } else if (VALUE_FLAGS.has(name)) {
-      if (value === undefined) value = argv[++i];
-      if (value === undefined) throw new Error(`--${name} needs a value`);
+      if (value === undefined) {
+        value = argv[++i];
+        // "--out --redact" must not swallow the next flag as a file name (that would silently
+        // switch redaction off). A value that really starts with dashes can be given as --out=VALUE.
+        if (value === undefined || value.startsWith('-')) throw new Error(`--${name} needs a value`);
+      }
+      if (value === '') throw new Error(`--${name} needs a value`);
       o[name] = value;
     } else {
       throw new Error(`Unknown option: --${name}`);
@@ -58,11 +65,20 @@ export function parseArgs(argv) {
   return o;
 }
 
-/** Turn "7d", "24h", "2w", "30m" or a date string into epoch ms. `now` is injectable for tests. */
-export function parseWhen(text, now = Date.now()) {
-  const m = /^(\d+(?:\.\d+)?)([mhdw])$/.exec(text);
-  if (m) return now - Number(m[1]) * { m: 60e3, h: 3600e3, d: 86400e3, w: 604800e3 }[m[2]];
-  const t = Date.parse(text);
+/**
+ * Turn "7d", "24h", "2w", "30m" or a date into epoch ms.
+ * A bare date (2026-12-01) means that day in local time, the same days the report groups by:
+ * its first millisecond, or its last one when `end` is set.
+ */
+export function parseWhen(text, now = Date.now(), { end = false } = {}) {
+  const span = /^(\d+(?:\.\d+)?)([mhdw])$/.exec(text);
+  if (span) return now - Number(span[1]) * { m: 60e3, h: 3600e3, d: 86400e3, w: 604800e3 }[span[2]];
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (day) {
+    const t = new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3]) + (end ? 1 : 0)).getTime() - (end ? 1 : 0);
+    if (Number.isFinite(t)) return t;
+  }
+  const t = day ? NaN : Date.parse(text);
   if (Number.isFinite(t)) return t;
   throw new Error(`Cannot read "${text}" as a time. Use 7d, 24h, 2w or a date like 2026-12-01.`);
 }
@@ -74,15 +90,28 @@ export function defaultReportPath(env = process.env, platform = process.platform
   return join(base, 'tokenflame', 'report.html');
 }
 
+// Write through a fresh owner-only file and rename it into place: an existing file's looser
+// permissions are not kept, and a symlink at the destination is replaced instead of followed.
+export async function writePrivate(file, text) {
+  const dir = dirname(file);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const tmp = join(dir, `.${basename(file)}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`);
+  await writeFile(tmp, text, { mode: 0o600, flag: 'wx' });
+  try {
+    await rename(tmp, file);
+  } catch (e) {
+    await rm(tmp, { force: true });
+    throw e;
+  }
+}
+
 function openInBrowser(file) {
   const headlessLinux = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
   if (headlessLinux || process.env.CI || process.env.SSH_CONNECTION) return false;
-  const [cmd, args] =
-    process.platform === 'darwin' ? ['open', [file]]
-    : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', file]]
-    : ['xdg-open', [file]];
+  // No shell on any platform: the path is passed as one argument, so characters like & in it are inert.
+  const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer.exe' : 'xdg-open';
   try {
-    const child = spawn(cmd, args, { stdio: 'ignore', detached: true });
+    const child = spawn(cmd, [file], { stdio: 'ignore', detached: true });
     child.on('error', () => {});
     child.unref();
     return true;
@@ -109,10 +138,12 @@ export async function main(argv, io = { out: process.stdout, err: process.stderr
     return 0;
   }
 
+  // The bundled demo data has fixed dates, so it gets no implicit window; explicit bounds still apply.
+  const now = Date.now();
   let since, until;
   try {
-    until = opts.until ? parseWhen(opts.until) : undefined;
-    since = opts.all || opts.demo ? undefined : parseWhen(opts.since ?? '7d');
+    since = opts.since ? parseWhen(opts.since, now) : opts.all || opts.demo ? undefined : parseWhen('7d', now);
+    until = opts.until ? parseWhen(opts.until, now, { end: true }) : opts.demo ? undefined : now;
   } catch (e) {
     io.err.write(e.message + '\n');
     return 2;
@@ -128,17 +159,17 @@ export async function main(argv, io = { out: process.stdout, err: process.stderr
   if (want !== 'claude') jobs.push(['codex', () => import('./parsers/codex.js').then((m) => m.parseCodex({ dir: codexDir, ...filter }))]);
 
   let threads = [];
-  const warnings = [];
+  let notes = [];
   const sources = [];
   const results = await Promise.all(jobs.map(([name, run]) => run().then((r) => [name, r], (e) => [name, e])));
   for (const [name, r] of results) {
     if (r instanceof Error) {
-      warnings.push(`Could not read ${name} transcripts: ${r.message}`);
+      notes.push(`Could not read ${name} transcripts: ${r.message}`);
       continue;
     }
     if (r.threads.length) sources.push(name);
     threads = threads.concat(r.threads);
-    warnings.push(...r.warnings);
+    notes.push(...r.warnings);
   }
 
   if (opts.redact) {
@@ -148,6 +179,9 @@ export async function main(argv, io = { out: process.stdout, err: process.stderr
 
   const { analyze } = await import('./engine.js');
   const analysis = analyze(threads, { since, until });
+  notes = [...new Set([...notes, ...(analysis.warnings ?? [])])];
+  // Notes can quote file paths and model names, so under --redact only their number is shown.
+  if (opts.redact && notes.length) notes = [`${notes.length} note${notes.length > 1 ? 's' : ''} hidden by --redact`];
 
   if (!analysis.totals.requests) {
     io.err.write(
@@ -155,7 +189,8 @@ export async function main(argv, io = { out: process.stdout, err: process.stderr
       'tokenflame looked for Claude Code transcripts in ~/.claude/projects and Codex sessions in ~/.codex/sessions.\n' +
       'Try --all for the whole history, --claude-dir / --codex-dir for another location, or --demo to see a sample report.\n'
     );
-    for (const w of warnings.slice(0, 5)) io.err.write(`  note: ${w}\n`);
+    const { cleanText } = await import('./term.js');
+    for (const w of notes.slice(0, 5)) io.err.write(`  note: ${cleanText(w)}\n`);
     return 1;
   }
 
@@ -163,18 +198,16 @@ export async function main(argv, io = { out: process.stdout, err: process.stderr
   const data = buildReportData(analysis, {
     tool: 'tokenflame',
     version,
-    generatedAt: new Date().toISOString(),
+    generatedAt: new Date(now).toISOString(),
     sources,
     since: since ?? null,
     until: until ?? null,
     redacted: Boolean(opts.redact),
     demo: Boolean(opts.demo),
     priceNote:
-      'Dollar figures are API-equivalent: tokens priced at public API list prices. On a subscription you do not pay this amount, but it tracks how fast you use up your limit.',
+      'Dollar figures are API-equivalent: tokens priced at public API list prices. On a subscription you do not pay this amount. Treat it as a proxy for how fast you use up your limit, not as a prediction of it.',
   });
-  const notes = [...new Set([...(data.warnings ?? []), ...warnings])];
-  // Parser notes can quote file paths, so a redacted report only says how many there were.
-  data.warnings = opts.redact && notes.length ? [`${notes.length} note${notes.length > 1 ? 's' : ''} hidden by --redact`] : notes;
+  data.warnings = notes;
 
   if (opts.json) {
     io.out.write(JSON.stringify(data) + '\n');
@@ -183,8 +216,7 @@ export async function main(argv, io = { out: process.stdout, err: process.stderr
 
   const { renderReport } = await import('./report.js');
   const file = resolve(opts.out ?? defaultReportPath());
-  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-  await writeFile(file, renderReport(data), { mode: 0o600 });
+  await writePrivate(file, renderReport(data));
 
   const { renderSummary } = await import('./term.js');
   const color = Boolean(io.out.isTTY) && !process.env.NO_COLOR;
