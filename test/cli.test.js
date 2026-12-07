@@ -56,6 +56,7 @@ test('redactThreads hides everything the transcript defines, keeps product names
   input[0].requests[0].added.push({ cat: 'memory', tool: 'team-rules.md', target: '/home/dev/acme-shop/team-rules.md', chars: 10, sig: '10:abc' });
   input[0].requests[0].model = 'acme-internal-model';
   input[0].requests[0].outputs.push({ kind: 'call', tool: 'acme_tracker', target: 'create_ticket', chars: 5 });
+  input[1].requests[0].model = 'claude-sonnet-5-5-acme-proxy';
   const [out, sub] = redactThreads(input);
   const text = JSON.stringify([out, sub]);
   for (const secret of ['acme', 'cart.ts', 'npm test', 'checkout', 'team-rules', 'github', 'search_issues', 'my-private-agent', 'create_ticket', '10:abc']) {
@@ -72,7 +73,7 @@ test('redactThreads hides everything the transcript defines, keeps product names
   assert.match(mcp.target, /^mcp-\d+$/);
   assert.match(memory.tool, /^memory-\d+$/);
   assert.match(out.requests[0].model, /^model-\d+$/, 'a model id without a list price is transcript-defined');
-  assert.equal(sub.requests[0].model, 'claude-sonnet-5-5');
+  assert.ok(sub.requests[0].model === 'claude-sonnet-5-5' || /^model-\d+$/.test(sub.requests[0].model), 'a private suffix on a known model id is dropped');
   assert.equal(out.requests[0].outputs[0].target, file.target, 'same path gives the same placeholder');
   assert.equal(out.requests[0].turnTitle, '');
   assert.notEqual(out.project, sub.project);

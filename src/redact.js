@@ -3,7 +3,7 @@
 // can be shared. Numbers are handed out in order of appearance: they carry no information about
 // the text they stand for and two different texts never share a placeholder.
 import { extname } from 'node:path';
-import { priceFor } from './pricing.js';
+import { PRICES, priceFor } from './pricing.js';
 
 // Names that come from the agent products themselves, not from the user's setup. Anything else
 // that would appear as a label is replaced.
@@ -55,7 +55,12 @@ export function redactThreads(threads) {
     }
     return num(cat, text);
   };
-  const model = (id) => (priceFor(id).known ? id : num('model', id));
+  // Prices match by prefix, so a known id can still carry a private suffix. Keep only the
+  // public table key it resolved to (same price), never the logged string itself.
+  const model = (id) => {
+    const p = priceFor(id);
+    return p.known && Object.hasOwn(PRICES, p.pricedAs) ? p.pricedAs : num('model', id);
+  };
 
   return threads.map((th) => ({
     ...th,
