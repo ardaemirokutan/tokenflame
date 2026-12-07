@@ -23,7 +23,7 @@ test('parseArgs rejects unknown options, missing values and bad agents', () => {
   assert.throws(() => parseArgs(['--out', '--redact']), /--out needs a value/, 'a flag is never taken as a value');
   assert.deepEqual(parseArgs(['--out=--odd.html', '--redact']), { out: '--odd.html', redact: true });
   assert.throws(() => parseArgs(['--redact=no']), /does not take a value/);
-  assert.throws(() => parseArgs(['--agent', 'cursor']), /claude, codex, agy or all/);
+  assert.throws(() => parseArgs(['--agent', 'cursor']), /claude, codex, agy, gemini or all/);
   assert.throws(() => parseArgs(['report.html']), /Unexpected argument/);
 });
 

@@ -1,6 +1,6 @@
 {
   "name": "tokenflame",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "A flame graph of where your AI coding agent's tokens went. Find out why your Claude Code / Codex limit ran out.",
   "type": "module",
   "bin": {

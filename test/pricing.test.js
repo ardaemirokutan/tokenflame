@@ -193,3 +193,12 @@ test('an effort tag after a Gemini model id keeps its published price', () => {
   }
   assert.equal(priceFor('gemini-4-neon-private').known, false);
 });
+
+test('Gemini 2.5 / 3.x models carry their published prices; unlisted ones are unknown', () => {
+  const p = priceFor('gemini-3.1-pro-preview', 100_000);
+  assert.deepEqual([p.known, p.input, p.output, p.cacheRead], [true, 2, 12, 0.2]);
+  assert.equal(priceFor('gemini-3.1-pro-preview', 250_000).input, 4, 'prompts above 200k pay the long rate');
+  assert.equal(priceFor('gemini-3-flash-preview').input, 0.5);
+  assert.equal(priceFor('gemini-3.1-pro-preview-customtools').known, true);
+  assert.equal(priceFor('gemini-2.5-pro').known, false);
+});

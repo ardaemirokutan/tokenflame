@@ -9,7 +9,7 @@ import { LANGS, detectLang, translator } from './i18n/index.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-const VALUE_FLAGS = new Set(['since', 'until', 'project', 'agent', 'out', 'claude-dir', 'codex-dir', 'agy-dir', 'lang']);
+const VALUE_FLAGS = new Set(['since', 'until', 'project', 'agent', 'out', 'claude-dir', 'codex-dir', 'agy-dir', 'gemini-dir', 'lang']);
 const BOOL_FLAGS = new Set(['all', 'open', 'no-open', 'json', 'findings', 'redact', 'demo', 'help', 'version']);
 const EN = translator('en');
 
@@ -38,7 +38,7 @@ export function parseArgs(argv, t = EN) {
       throw new Error(t('cli.err.unknown', { name }));
     }
   }
-  if (o.agent && !['claude', 'codex', 'agy', 'all'].includes(o.agent)) {
+  if (o.agent && !['claude', 'codex', 'agy', 'gemini', 'all'].includes(o.agent)) {
     throw new Error(t('cli.err.agent', { value: o.agent }));
   }
   if (o.lang && !LANGS.includes(o.lang)) throw new Error(t('cli.err.lang', { value: o.lang }));
@@ -176,12 +176,15 @@ export async function main(argv, io = { out: process.stdout, err: process.stderr
   const claudeDir = opts.demo ? join(ROOT, 'demo', 'claude', 'projects') : opts['claude-dir'];
   const codexDir = opts.demo ? join(ROOT, 'demo', 'codex', 'sessions') : opts['codex-dir'];
   const agyDir = opts.demo ? join(ROOT, 'demo', 'agy', 'brain') : opts['agy-dir'];
+  const geminiDir = opts.demo ? join(ROOT, 'demo', 'gemini', 'tmp') : opts['gemini-dir'];
   const filter = { since, until, project: opts.project };
 
   const jobs = [];
   if (want === 'all' || want === 'claude') jobs.push(['claude', () => import('./parsers/claude.js').then((m) => m.parseClaude({ dir: claudeDir, ...filter }))]);
   if (want === 'all' || want === 'codex') jobs.push(['codex', () => import('./parsers/codex.js').then((m) => m.parseCodex({ dir: codexDir, ...filter }))]);
   if (want === 'all' || want === 'agy') jobs.push(['agy', () => import('./parsers/agy.js').then((m) => m.parseAgy({ dir: agyDir, ...filter }))]);
+
+  if (want === 'all' || want === 'gemini') jobs.push(['gemini', () => import('./parsers/gemini.js').then((m) => m.parseGemini({ dir: geminiDir, ...filter }))]);
 
   let threads = [];
   let notes = [];

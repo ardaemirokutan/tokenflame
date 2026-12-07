@@ -23,6 +23,11 @@
 //   output includes thinking; caching is implicit only, so cacheWrite5m = cacheWrite1h = input). The page shows no
 //   date; read 2026-12-07. Argon is deprecated and bills at Carbon's rates from 2026-12-15 (same $4/$20 as listed).
 //
+// Google (Gemini 2.5 / 3.x, used by the Gemini CLI)
+//   same page, read 2026-12-07, Standard paid tier, text/image/video rates. Only models with a flat published price
+//   are listed. Not listed (priced as an unknown model): gemini-2.5-pro, gemini-2.5-flash and gemini-3-pro-preview,
+//   which the page no longer shows, and gemini-3.8-flash / gemini-3.6-flash, whose price changes on 2027-01-01.
+//
 // Not modelled: batch discounts, fast mode, data-residency multipliers, per-search fees.
 
 /**
@@ -128,6 +133,14 @@ export const PRICES = {
   'gemini-4-hydrogen': o(1.5, 0.075, 7.5),
   'gemini-4-argon': o(4, 0.2, 20),
   'gemini-4-carbon': o(4, 0.2, 20),
+
+  // Google Gemini 2.5 / 3.x (the Pro price rises for prompts above 200k tokens)
+  'gemini-3.1-pro-preview-customtools': { ...o(2, 0.2, 12), long: { above: 200_000, ...o(4, 0.4, 18) } },
+  'gemini-3.1-pro': { ...o(2, 0.2, 12), long: { above: 200_000, ...o(4, 0.4, 18) } },
+  'gemini-3-flash': o(0.5, 0.05, 3),
+  'gemini-3.5-flash-lite': o(0.3, 0.03, 2.5),
+  'gemini-3.1-flash-lite': o(0.25, 0.025, 1.5),
+  'gemini-2.5-flash-lite': o(0.1, 0.01, 0.4),
 };
 
 // First match wins. Size words come before 'codex' and 'gpt' so a small model is never priced as a flagship.

@@ -16,7 +16,7 @@
   const tpl = (key, l = lang) => (I18N[l] || {})[key] || (I18N.en || {})[key] || '';
   const L = (key, vars) => fillIn((vars && vars.n === 1 && (I18N[lang] || {})[key + '#1']) || tpl(key) || key, vars);
   let KINDS = [];
-  const SOURCES = { claude: 'Claude Code', codex: 'Codex CLI', agy: 'Antigravity CLI' };
+  const SOURCES = { claude: 'Claude Code', codex: 'Codex CLI', agy: 'Antigravity CLI', gemini: 'Gemini CLI' };
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
   // ---- small helpers -------------------------------------------------------------------------

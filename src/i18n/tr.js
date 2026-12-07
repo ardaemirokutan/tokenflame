@@ -12,7 +12,7 @@ Seçenekler
   --until <zaman>     Dönemin sonu, aynı biçimler; tarih o günün tamamını kapsar (varsayılan: şimdi)
   --all               Diskteki her şeyi incele
   --project <metin>   Yalnız yolunda <metin> geçen projeler
-  --agent <ad>        claude, codex, agy ya da all (varsayılan: all)
+  --agent <ad>        claude, codex, agy, gemini ya da all (varsayılan: all)
   --out <dosya>       HTML raporun yazılacağı yer (varsayılan: ~/.cache/tokenflame/report.html)
   --open              Raporu sormadan tarayıcıda aç
   --no-open           Raporu açma, sorma da
@@ -24,6 +24,7 @@ Seçenekler
   --claude-dir <klasör>  Claude Code proje klasörü (varsayılan: ~/.claude/projects)
   --codex-dir <klasör>   Codex oturum klasörü (varsayılan: ~/.codex/sessions)
   --agy-dir <klasör>     Antigravity CLI oturum klasörü (varsayılan: ~/.gemini/antigravity-cli/brain)
+  --gemini-dir <klasör>  Gemini CLI oturum klasörü (varsayılan: ~/.gemini/tmp)
   -v, --version       Sürümü yazdır
   -h, --help          Bu yardımı yazdır
 
@@ -33,7 +34,7 @@ Hiçbir yere bir şey göndermez.`,
   'cli.err.noValue': '--{name} bir değer almaz',
   'cli.err.needsValue': '--{name} için bir değer gerekli',
   'cli.err.unknown': 'Bilinmeyen seçenek: --{name}',
-  'cli.err.agent': '--agent claude, codex, agy ya da all olmalı (verilen: {value})',
+  'cli.err.agent': '--agent claude, codex, agy, gemini ya da all olmalı (verilen: {value})',
   'cli.err.lang': '--lang en ya da tr olmalı (verilen: {value})',
   'cli.err.when': '"{text}" bir zaman olarak okunamadı. 7d, 24h, 2w ya da 2026-12-01 gibi bir tarih yaz.',
   'cli.err.seeHelp': 'Seçenekler için: tokenflame --help',
