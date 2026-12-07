@@ -1,7 +1,6 @@
 // Shared helpers for transcript parsers. Parsers keep sizes and labels, never contents.
 import { createReadStream } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
-import { createInterface } from 'node:readline';
 import { join } from 'node:path';
 
 /**
@@ -10,19 +9,30 @@ import { join } from 'node:path';
  * @param {{lines:number, badLines:number}} stats
  */
 export async function* readJsonl(file, stats) {
-  const rl = createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
-  for await (const line of rl) {
-    if (!line) continue;
+  // Split on "\n" only. node:readline also breaks on U+2028/U+2029, which JSON allows raw
+  // inside strings, so it would cut such records into unparseable fragments.
+  let rest = '';
+  const parse = (line) => {
+    if (!line.trim()) return undefined;
     stats.lines++;
-    let obj;
     try {
-      obj = JSON.parse(line);
+      const obj = JSON.parse(line);
+      return obj && typeof obj === 'object' ? obj : undefined;
     } catch {
       stats.badLines++;
-      continue;
+      return undefined;
     }
-    if (obj && typeof obj === 'object') yield obj;
+  };
+  for await (const chunk of createReadStream(file, { encoding: 'utf8' })) {
+    const parts = (rest + chunk).split('\n');
+    rest = parts.pop();
+    for (const line of parts) {
+      const obj = parse(line);
+      if (obj) yield obj;
+    }
   }
+  const last = parse(rest);
+  if (last) yield last;
 }
 
 /**

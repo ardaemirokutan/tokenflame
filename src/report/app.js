@@ -1,6 +1,6 @@
 // tokenflame report page. Reads ReportData (docs/DATA-MODEL.md section 6) from #tf-data.
 // Every string in the data is untrusted (paths, commands, prompt snippets): text reaches the page
-// only through textContent, append() of strings, and canvas fillText. Never through innerHTML.
+// only through textContent, append() of strings, and canvas fillText. Never as markup.
 (() => {
   'use strict';
   const $ = (id) => document.getElementById(id);
