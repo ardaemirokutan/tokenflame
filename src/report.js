@@ -1,8 +1,14 @@
 // Renders ReportData (docs/DATA-MODEL.md section 6) into one self-contained HTML document.
 import { readFileSync } from 'node:fs';
+import { DICTS } from './i18n/index.js';
 
 const part = (name) => readFileSync(new URL(`./report/${name}`, import.meta.url), 'utf8');
 let parts;
+
+// The page's own strings in every language, so it can switch without reloading.
+const PAGE_KEY = /^(r|cat|tree|node)\.|^(pct|cli\.priceNote)$/;
+const pageStrings = () =>
+  Object.fromEntries(Object.entries(DICTS).map(([lang, d]) => [lang, Object.fromEntries(Object.entries(d).filter(([k]) => PAGE_KEY.test(k)))]));
 
 /**
  * JSON for a <script type="application/json"> block. Data strings are untrusted (paths, commands,
@@ -24,8 +30,13 @@ export function renderReport(reportData) {
   parts ??= { html: part('template.html'), css: part('style.css'), js: part('app.js') };
   // Function replacers: a '$&' inside the CSS, the script or the data must not be read as a pattern.
   // The data goes in last so that nothing inside it is ever searched for a placeholder.
+  // Without JavaScript the page cannot switch language, so these two are written in the data's language.
+  const lang = DICTS[reportData?.meta?.lang] ? reportData.meta.lang : 'en';
   return parts.html
+    .replace('<html lang="en">', () => `<html lang="${lang}">`)
+    .replace('__TF_NOSCRIPT__', () => DICTS[lang]['r.noscript'])
     .replace('/*__TF_STYLE__*/', () => parts.css)
     .replace('/*__TF_APP__*/', () => parts.js)
+    .replace('__TF_I18N__', () => embedJson(pageStrings()))
     .replace('__TF_DATA__', () => embedJson(reportData));
 }

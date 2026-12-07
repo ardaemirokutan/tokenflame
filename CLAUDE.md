@@ -10,4 +10,4 @@ Flame graph of where an AI coding agent's tokens went (Claude Code, Codex CLI). 
   - Nothing from a real transcript may enter the repo: no real paths, prompts, usernames, hostnames. Fixtures and demo data are synthetic (fictional project "acme-shop", user "dev").
   - The tool never sends data anywhere. No network calls at runtime. The HTML report loads nothing external (no CDN, no web fonts).
   - Every number shown to the user is either measured (from usage fields) or labeled as an estimate.
-  - English for code, comments, docs and UI text. No emoji.
+  - English for code, comments and docs. UI text lives in `src/i18n/` (en is the default, tr must have every key: test/i18n.test.js). No emoji.

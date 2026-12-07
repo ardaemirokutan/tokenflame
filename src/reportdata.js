@@ -3,6 +3,7 @@
 import { CATS } from './engine.js';
 import { buildInsights } from './insights.js';
 import { buildTrees } from './trees.js';
+import { translator } from './i18n/index.js';
 
 // Insights whose counterfactuals do not overlap; only these add up to the avoidable total.
 const AVOIDABLE = new Set(['idle-rebuilds', 'duplicates', 'heavy-results', 'stale-context']);
@@ -51,12 +52,15 @@ function sessionRows(threads) {
 
 /**
  * @param {object} analysis  Result of analyze().
- * @param {object} [meta]    Meta fields known to the caller (version, since, until, redacted, demo, ...).
+ * @param {object} [meta]    Meta fields known to the caller (version, since, until, redacted, demo, lang, ...).
+ *                           meta.lang ('en' or 'tr') picks the language of insights, category and tree labels.
  * @returns {object} ReportData
  */
 export function buildReportData(analysis, meta = {}) {
+  const lang = meta.lang ?? 'en';
+  const t = translator(lang);
   const trees = buildTrees(analysis);
-  const insights = buildInsights(analysis, trees);
+  const insights = buildInsights(analysis, trees, lang);
   const total = analysis.totals.cost;
   const avoidableCost = Math.min(
     total,
@@ -74,14 +78,16 @@ export function buildReportData(analysis, meta = {}) {
       demo: false,
       priceNote: PRICE_NOTE,
       ...meta,
+      lang,
     },
     totals: { ...analysis.totals, avoidableCost, avoidableShare: total > 0 ? avoidableCost / total : 0 },
-    trees,
+    // Node names stay as src/trees.js writes them: insight focus paths point at them.
+    trees: trees.map((tree) => ({ ...tree, label: t('tree.' + tree.id) })),
     insights,
     sessions: sessionRows(analysis.threads),
     days: analysis.days,
     limits: analysis.limits,
-    cats: Object.fromEntries(CATS.map(([id, label]) => [id, { label }])),
+    cats: Object.fromEntries(CATS.map(([id]) => [id, { label: t('cat.' + id) }])),
     warnings: analysis.warnings,
   };
 }

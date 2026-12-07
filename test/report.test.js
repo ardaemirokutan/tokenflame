@@ -41,8 +41,8 @@ test('no data string can close the script tag or start markup', () => {
   assert.ok(!/[\u2028\u2029]/.test(raw), 'line separators are escaped');
   assert.ok(raw.includes('\\u003c/script>'));
   assert.deepEqual(value, evil, 'the data survives the escaping unchanged');
-  // Exactly the three script tags of the template: theme, data, app.
-  assert.equal(html.match(/<script[\s>]/g).length - appJs.split(/<script[\s>]/).length + 1, 3);
+  // Exactly the four script tags of the template: theme, page strings, data, app.
+  assert.equal(html.match(/<script[\s>]/g).length - appJs.split(/<script[\s>]/).length + 1, 4);
   assert.equal(html.split(appJs).length, 2, 'the app script appears once, the data did not inject a second copy');
 });
 

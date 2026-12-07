@@ -482,7 +482,7 @@ th[aria-sort="ascending"] .sort::after { content: "\2191"; color: var(--accent-i
   .kinds-legend .what { display: none; }
   .tabs { flex-wrap: nowrap; gap: 0 var(--s4); width: 100%; }
   .tab { flex: 1 1 0; min-width: 0; padding-left: 0; padding-right: 0; font-size: var(--fs-2); line-height: 1.25; text-align: left; }
-  .seg button { min-height: var(--hit); }
+  .seg button { min-height: var(--hit); min-width: var(--hit); }
   .tools { margin-left: 0; width: 100%; }
   .search { flex: 1 1 90px; min-width: 0; }
   .search input { width: 100%; }

@@ -226,9 +226,25 @@ async function labelRules(page, where) {
   return drawn.length;
 }
 
+/**
+ * The name the page shows for a node. Trees keep English names; a report in another language shows
+ * the root and category boxes in that language (see nodeName in src/report/app.js).
+ */
+function namer(file, data) {
+  const m = readFileSync(file, 'utf8').match(/<script type="application\/json" id="tf-i18n">([\s\S]*?)<\/script>/);
+  const all = m ? JSON.parse(m[1]) || {} : {};
+  const en = all.en || {}, d = all[data.meta?.lang];
+  if (!d || d === en) return (node) => String(node.n);
+  return (node) =>
+    node.c === 'root' && node.n === en['node.total'] ? d['node.total']
+    : node.c !== 'root' && node.n === en['cat.' + node.c] ? d['cat.' + node.c]
+    : String(node.n);
+}
+
 /** Everything the task list asks for, on a full report. */
 async function exercise(browser, file, data, vp) {
   const { page, problems } = await openReport(browser, file, vp);
+  const show = namer(file, data);
   const trees = (data.trees || []).filter((t) => t && t.root);
   const root = trees[0]?.root;
   const first = root && kids(root)[0];
@@ -247,16 +263,16 @@ async function exercise(browser, file, data, vp) {
         await page.evaluate(() => { window.__drawn.length = 0; });
         await tabs.nth(i).click();
         same((await tabs.evaluateAll((all) => all.map((b) => b.getAttribute('aria-pressed')))).indexOf('true'), i, `pressed tab after choosing "${trees[i].label}"`);
-        same((await crumbs(page)).join(' > '), String(trees[i].root.n), `zoom path of tree "${trees[i].id}"`);
-        same(await panelName(page), String(trees[i].root.n), `selection panel of tree "${trees[i].id}"`);
+        same((await crumbs(page)).join(' > '), show(trees[i].root), `zoom path of tree "${trees[i].id}"`);
+        same(await panelName(page), show(trees[i].root), `selection panel of tree "${trees[i].id}"`);
         must(await labelRules(page, `tree "${trees[i].id}"`) > 0, `tree "${trees[i].id}" drew no label at all`);
       }
     }],
     ['zoom in with a click, out with Escape', async () => {
       await press([first.n]);
-      same((await crumbs(page)).join(' > '), `${root.n} > ${first.n}`, 'zoom path after clicking the first box');
-      same(await page.locator('#crumbs [aria-current]').textContent(), String(first.n), 'current level of the zoom path');
-      same(await panelName(page), String(first.n), 'selection panel after the click');
+      same((await crumbs(page)).join(' > '), `${show(root)} > ${show(first)}`, 'zoom path after clicking the first box');
+      same(await page.locator('#crumbs [aria-current]').textContent(), show(first), 'current level of the zoom path');
+      same(await panelName(page), show(first), 'selection panel after the click');
       await settle(page);
       await labelRules(page, `zoomed into "${first.n}"`);
       await page.keyboard.press('Escape');
@@ -264,12 +280,15 @@ async function exercise(browser, file, data, vp) {
       await settle(page);
     }],
     ['search', async () => {
-      const word = String(first.n).split(/\s+/)[0].toLowerCase();
+      // The page searches the names it shows, so the word comes from the shown name.
+      const tr = data.meta?.lang === 'tr';
+      const word = show(first).split(/\s+/)[0].toLocaleLowerCase(tr ? 'tr' : 'en');
       await page.fill('#search', word);
       const info = await page.locator('#search-info').textContent();
-      must(/^[\d,]+ box(es)? match, together \S+ of the cost$/.test(info), `searching "${word}" reported "${info}"`);
+      const hit = tr ? /^[\d.]+ kutu eşleşti, toplam maliyet içindeki payı: \S+$/ : /^[\d,]+ box(es)? match, together \S+ of the cost$/;
+      must(hit.test(info), `searching "${word}" reported "${info}"`);
       await page.fill('#search', 'zz-no-such-name-zz');
-      same(await page.locator('#search-info').textContent(), 'No box matches', 'search without a hit');
+      same(await page.locator('#search-info').textContent(), tr ? 'Eşleşen kutu yok' : 'No box matches', 'search without a hit');
       await page.focus('#search');
       await page.keyboard.press('Escape');
       same(await page.inputValue('#search'), '', 'search field after Escape');
@@ -291,7 +310,7 @@ async function exercise(browser, file, data, vp) {
       same(await page.locator('#insights .insight').count(), insights.length, 'number of findings');
       stats.shown = 0;
       for (const [n, ins] of insights.entries()) {
-        const button = page.locator('#insights .insight').nth(n).locator('button', { hasText: 'Show in graph' });
+        const button = page.locator('#insights .insight').nth(n).locator('.save button'); // the finding's only button: Show in graph
         const ti = trees.findIndex((t) => t.id === ins.focus?.tree);
         same(await button.count(), ti < 0 ? 0 : 1, `"Show in graph" buttons on finding ${n + 1} (${ins.id})`);
         if (ti < 0) continue;
@@ -299,9 +318,9 @@ async function exercise(browser, file, data, vp) {
         const target = locate(trees[ti].root, ins.focus.path);
         const what = `finding ${n + 1} (${ins.id}, focus ${JSON.stringify(ins.focus.path)})`;
         same((await tabs.evaluateAll((all) => all.map((b) => b.getAttribute('aria-pressed')))).indexOf('true'), ti, `${what}: pressed tab`);
-        same(await page.locator('#crumbs [aria-current]').textContent(), String(target.node.n), `${what}: box the chart zoomed to`);
+        same(await page.locator('#crumbs [aria-current]').textContent(), show(target.node), `${what}: box the chart zoomed to`);
         same((await crumbs(page)).length, target.depth + 1, `${what}: length of the zoom path`);
-        same(await panelName(page), String(target.node.n), `${what}: selection panel`);
+        same(await panelName(page), show(target.node), `${what}: selection panel`);
         // The page scrolls to the chart smoothly: wait until it has stopped, then the chart must be on screen.
         await page.waitForFunction(() => {
           const r = document.getElementById('chart').getBoundingClientRect(), still = window.__y === scrollY;
@@ -358,20 +377,20 @@ async function exercise(browser, file, data, vp) {
       await page.focus('#chart');
       await page.keyboard.press('Home');
       await page.keyboard.press('ArrowDown');
-      same(await panelName(page), String(first.n), 'selection after ArrowDown from the root');
+      same(await panelName(page), show(first), 'selection after ArrowDown from the root');
       same((await crumbs(page)).length, 1, 'zoom path length after moving the selection');
       await page.keyboard.press('Enter');
-      same(await page.locator('#crumbs [aria-current]').textContent(), String(first.n), 'zoom after Enter');
+      same(await page.locator('#crumbs [aria-current]').textContent(), show(first), 'zoom after Enter');
       await page.keyboard.press('Escape');
       same((await crumbs(page)).length, 1, 'zoom path length after Escape');
       if (kids(root)[1]) {
         await page.keyboard.press('ArrowRight');
-        same(await panelName(page), String(kids(root)[1].n), 'selection after ArrowRight');
+        same(await panelName(page), show(kids(root)[1]), 'selection after ArrowRight');
         await page.keyboard.press('ArrowLeft');
-        same(await panelName(page), String(first.n), 'selection after ArrowLeft');
+        same(await panelName(page), show(first), 'selection after ArrowLeft');
       }
       await page.keyboard.press('ArrowUp');
-      same(await panelName(page), String(root.n), 'selection after ArrowUp');
+      same(await panelName(page), show(root), 'selection after ArrowUp');
       await settle(page);
     }],
     ['nothing overflows sideways', () => noSidewaysOverflow(page)],

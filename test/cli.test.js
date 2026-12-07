@@ -8,6 +8,9 @@ import { redactThreads } from '../src/redact.js';
 import { priceFor } from '../src/pricing.js';
 import { renderSummary, cleanText, fmtMoney, fmtTokens, fmtPct } from '../src/term.js';
 
+// The CLI picks its language from the locale; these tests check the English output.
+process.env.LC_ALL = 'C';
+
 test('parseArgs reads flags, values and = form', () => {
   assert.deepEqual(parseArgs(['--since', '30d', '--no-open', '--agent=codex', '-h']), {
     since: '30d', 'no-open': true, agent: 'codex', help: true,

@@ -428,7 +428,7 @@ test('report data: avoidable cost is the sum of the four disjoint insights, capp
 
 test('report data: meta defaults, categories in contract order', () => {
   const rd = buildReportData(sample(), { version: '1.2.3', since: t0, redacted: true, generatedAt: '2026-12-07T00:00:00.000Z' });
-  assert.deepEqual(rd.meta, { tool: 'tokenflame', version: '1.2.3', generatedAt: '2026-12-07T00:00:00.000Z', sources: ['claude'], since: t0, until: null, redacted: true, demo: false, priceNote: PRICE_NOTE });
+  assert.deepEqual(rd.meta, { tool: 'tokenflame', version: '1.2.3', generatedAt: '2026-12-07T00:00:00.000Z', sources: ['claude'], since: t0, until: null, redacted: true, demo: false, priceNote: PRICE_NOTE, lang: 'en' });
   assert.match(buildReportData(sample()).meta.generatedAt, /^\d{4}-\d\d-\d\dT/);
   assert.deepEqual(Object.keys(rd.cats), CATS.map((c) => c[0]));
   assert.deepEqual(Object.keys(rd.cats).slice(0, 4), ['baseline', 'memory', 'user', 'file']);

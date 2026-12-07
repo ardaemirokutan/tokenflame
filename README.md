@@ -141,7 +141,9 @@ tokenflame [options]
   --project <text>    Only projects whose path contains <text>
   --agent <name>      claude, codex or all (default: all)
   --out <file>        Where to write the HTML report (default: ~/.cache/tokenflame/report.html)
-  --no-open           Do not open the report in the browser
+  --open              Open the report in your default browser without asking
+  --no-open           Do not open the report and do not ask
+  --lang <en|tr>      Language of the report and summary (default: from your system locale)
   --json              Print the report data as JSON instead of writing HTML
   --findings          Print only totals and findings as JSON (small; made for scripts and agents)
   --redact            Replace file paths, commands and prompt text with placeholders

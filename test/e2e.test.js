@@ -7,6 +7,9 @@ import { join } from 'node:path';
 import { main } from '../src/cli.js';
 import { near } from './helpers/threads.js';
 
+// The CLI picks its language from the locale; these tests check the English output.
+process.env.LC_ALL = 'C';
+
 const KINDS = ['fresh', 'carry', 'rebuild', 'output'];
 
 /** Run the CLI with streams that collect what is written. */

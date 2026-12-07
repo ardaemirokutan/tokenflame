@@ -333,6 +333,9 @@ export function renderReport(reportData)        // -> string (one self-contained
  * @property {LimitPoint[]} limits
  * @property {Object<string, {label:string}>} cats   Category id -> label (section 3 order).
  * @property {string[]} warnings
+ * @property {Object<string, Insight[]>} [insightsByLang]  HTML report only (not --json/--findings):
+ *                                     the same insights in every language, so the page can switch
+ *                                     language without reloading. Same order and focus paths.
  */
 
 /**
@@ -346,6 +349,7 @@ export function renderReport(reportData)        // -> string (one self-contained
  * @property {boolean} redacted
  * @property {boolean} demo
  * @property {string} priceNote    One sentence on what the dollar figures mean.
+ * @property {'en'|'tr'} lang      Language of insight texts, category and tree labels (default 'en').
  */
 
 /**
@@ -394,6 +398,11 @@ Trees:
 
 /** @typedef {{project:string, sessionId:string, title:string, source:string, firstTs:number, lastTs:number, requests:number, cost:number, peakContext:number, subagents:number, models:string[]}} SessionRow */
 ```
+
+Language (`meta.lang`, `--lang`): strings live in `src/i18n/<lang>.js`. Tree node names are
+not translated in the data, because insight focus paths point at them; the page shows the
+structural ones (categories, `Total`, `(N more)`, `main`, ...) in the chosen language. Warnings
+from parsers and the engine stay in English.
 
 `totals.avoidableCost` is the sum of `savings` over insights whose counterfactuals do not
 overlap (`idle-rebuilds`, `duplicates`, `heavy-results`, `stale-context`), capped at the total.

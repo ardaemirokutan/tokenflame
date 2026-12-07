@@ -5,12 +5,12 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
-<title>tokenflame report</title>
+<title data-i18n="r.title">tokenflame report</title>
 <script>document.documentElement.dataset.theme = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';</script>
 <style>/*__TF_STYLE__*/</style>
 </head>
 <body>
-<a class="skip" href="#flame">Skip to the flame graph</a>
+<a class="skip" href="#flame" data-i18n="r.skip">Skip to the flame graph</a>
 
 <header class="top">
   <div class="brand">
@@ -26,22 +26,26 @@
   <p class="period"><span id="period"></span><span id="sources" class="sources"></span></p>
   <div class="badges" id="badges"></div>
   <div class="top-actions">
+    <div class="seg" role="group" aria-label="Language" data-i18n-attr="aria-label:r.lang">
+      <button type="button" id="lang-en" lang="en" aria-pressed="true">EN</button>
+      <button type="button" id="lang-tr" lang="tr" aria-pressed="false">TR</button>
+    </div>
     <button id="theme-btn" type="button" class="btn">Light theme</button>
-    <button id="share-btn" type="button" class="btn btn-primary">Share card</button>
+    <button id="share-btn" type="button" class="btn btn-primary" data-i18n="r.share">Share card</button>
   </div>
 </header>
 
 <main>
-  <noscript><p class="notice">This report draws its charts with JavaScript. Enable it for this file to see them.</p></noscript>
+  <noscript><p class="notice">__TF_NOSCRIPT__</p></noscript>
 
   <section class="headline" aria-labelledby="h-summary">
-    <h1 id="h-summary" class="sr-only">Where the tokens went</h1>
+    <h1 id="h-summary" class="sr-only" data-i18n="r.h1">Where the tokens went</h1>
     <div class="headline-top">
       <dl class="figures">
-        <div class="fig fig-main"><dt>API-equivalent cost</dt><dd id="f-cost"></dd></div>
-        <div class="fig"><dt>tokens processed</dt><dd id="f-tokens"></dd></div>
-        <div class="fig"><dt>of the cost was carried context</dt><dd id="f-carry"></dd></div>
-        <div class="fig"><dt>avoidable <span class="est">estimate</span></dt><dd id="f-avoid"></dd></div>
+        <div class="fig fig-main"><dt data-i18n="r.figCost">API-equivalent cost</dt><dd id="f-cost"></dd></div>
+        <div class="fig"><dt data-i18n="r.figTokens">tokens processed</dt><dd id="f-tokens"></dd></div>
+        <div class="fig"><dt data-i18n="r.figCarry">of the cost was carried context</dt><dd id="f-carry"></dd></div>
+        <div class="fig"><dt><span data-i18n="r.figAvoid">avoidable</span> <span class="est" data-i18n="r.estimate">estimate</span></dt><dd id="f-avoid"></dd></div>
       </dl>
       <div class="notes">
         <p class="price-note" id="price-note"></p>
@@ -53,90 +57,90 @@
   </section>
 
   <section id="empty" class="empty" hidden>
-    <h2>No requests in this period</h2>
-    <p>tokenflame found no API requests to analyse. Run it again with a wider period or without a project filter. To see what a report looks like, run <code>tokenflame --demo</code>.</p>
+    <h2 data-i18n="r.emptyH">No requests in this period</h2>
+    <p><span data-i18n="r.emptyP">tokenflame found no API requests to analyse. Run it again with a wider period or without a project filter. To see what a report looks like, run</span> <code>tokenflame --demo</code>.</p>
   </section>
 
   <section id="flame" class="flame" aria-labelledby="h-flame">
-    <h2 id="h-flame" class="sr-only">Flame graph</h2>
+    <h2 id="h-flame" class="sr-only" data-i18n="r.flameH">Flame graph</h2>
     <div class="flame-head">
-      <div class="tabs" role="group" aria-label="Group the cost by" id="tabs"></div>
+      <div class="tabs" role="group" aria-label="Group the cost by" data-i18n-attr="aria-label:r.groupBy" id="tabs"></div>
       <div class="tools">
-        <div class="seg" role="group" aria-label="Box width shows">
-          <span class="seg-label" aria-hidden="true">Width</span>
-          <button type="button" id="w-cost" aria-pressed="true">Cost</button>
-          <button type="button" id="w-tokens" aria-pressed="false">Tokens</button>
+        <div class="seg" role="group" aria-label="Box width shows" data-i18n-attr="aria-label:r.widthShows">
+          <span class="seg-label" aria-hidden="true" data-i18n="r.width">Width</span>
+          <button type="button" id="w-cost" aria-pressed="true" data-i18n="r.cost">Cost</button>
+          <button type="button" id="w-tokens" aria-pressed="false" data-i18n="r.tokens">Tokens</button>
         </div>
-        <label class="search"><span class="sr-only">Search box names</span>
-          <input id="search" type="search" placeholder="Search names" autocomplete="off" spellcheck="false">
+        <label class="search"><span class="sr-only" data-i18n="r.searchLabel">Search box names</span>
+          <input id="search" type="search" placeholder="Search names" data-i18n-attr="placeholder:r.search" autocomplete="off" spellcheck="false">
         </label>
-        <button type="button" id="reset" class="btn">Reset</button>
+        <button type="button" id="reset" class="btn" data-i18n="r.reset">Reset</button>
       </div>
     </div>
     <div class="flame-body">
       <div class="chart-col">
         <div class="crumb-row">
-          <nav class="crumbs" id="crumbs" aria-label="Zoom path"></nav>
+          <nav class="crumbs" id="crumbs" aria-label="Zoom path" data-i18n-attr="aria-label:r.zoomPath"></nav>
           <p id="search-info" class="search-info" role="status"></p>
         </div>
         <div class="chart-wrap" id="chart-wrap">
           <canvas id="chart" tabindex="0" role="application" aria-describedby="chart-help"
-            aria-label="Flame graph. Arrow keys move between boxes, Enter zooms in, Escape zooms out. The same data follows as a table."></canvas>
+            aria-label="Flame graph. Arrow keys move between boxes, Enter zooms in, Escape zooms out. The same data follows as a table." data-i18n-attr="aria-label:r.chartLabel"></canvas>
           <div class="hover-box" id="hover-box" hidden></div>
           <div class="sel-box" id="sel-box" hidden></div>
         </div>
-        <p class="chart-help" id="chart-help">Each box is something that sat in the context; its width is what it cost. Click or tap a box to zoom in; to zoom out, press Escape or pick a level in the path above the graph. Totals are measured from usage data; how a total is split between boxes is an <span class="est">estimate</span>.</p>
+        <p class="chart-help" id="chart-help"><span data-i18n="r.help">Each box is something that sat in the context; its width is what it cost. Click or tap a box to zoom in; to zoom out, press Escape or pick a level in the path above the graph. Totals are measured from usage data; how a total is split between boxes is an</span> <span class="est" data-i18n="r.estimate">estimate</span>.</p>
         <details class="legend-wrap" id="legend-wrap" open>
-          <summary>Categories</summary>
+          <summary data-i18n="r.categories">Categories</summary>
           <div class="legend" id="legend"></div>
         </details>
         <details class="top-items" id="top-items">
-          <summary>Top items in this view, as a table</summary>
-          <div class="table-scroll" tabindex="0" role="region" aria-label="Top items">
+          <summary data-i18n="r.topItems">Top items in this view, as a table</summary>
+          <div class="table-scroll" tabindex="0" role="region" aria-label="Top items" data-i18n-attr="aria-label:r.topLabel">
             <table class="data" id="top-table">
-              <thead><tr><th scope="col" class="num">#</th><th scope="col">Item</th><th scope="col" class="num">Cost</th><th scope="col" class="num">Share</th><th scope="col"><span class="sr-only">Show in graph</span></th></tr></thead>
+              <thead><tr><th scope="col" class="num">#</th><th scope="col" data-i18n="r.item">Item</th><th scope="col" class="num" data-i18n="r.cost">Cost</th><th scope="col" class="num" data-i18n="r.share%">Share</th><th scope="col"><span class="sr-only" data-i18n="r.showInGraphCol">Show in graph</span></th></tr></thead>
               <tbody></tbody>
             </table>
           </div>
         </details>
       </div>
-      <aside class="panel" id="panel" aria-label="Selected box"></aside>
+      <aside class="panel" id="panel" aria-label="Selected box" data-i18n-attr="aria-label:r.selected"></aside>
     </div>
     <p id="live" class="sr-only" aria-live="polite"></p>
   </section>
 
   <section id="fixes" class="block" aria-labelledby="h-fixes">
-    <h2 id="h-fixes">What to fix</h2>
-    <p class="block-note">Ranked by what each would have saved. Every saving is an <span class="est">estimate</span>: the period replayed without the problem.</p>
+    <h2 id="h-fixes" data-i18n="r.fixesH">What to fix</h2>
+    <p class="block-note"><span data-i18n="r.fixesNote">Ranked by what each would have saved. Every saving is an</span> <span class="est" data-i18n="r.estimate">estimate</span><span data-i18n="r.fixesNoteEnd">: the period replayed without the problem.</span></p>
     <ol id="insights" class="insights"></ol>
   </section>
 
   <section class="block trends" id="trends">
     <div class="trend" id="days-block">
-      <h2>Cost per day</h2>
+      <h2 data-i18n="r.daysH">Cost per day</h2>
       <div id="days" class="days"></div>
       <ul id="days-legend" class="kinds-legend kinds-legend-compact"></ul>
     </div>
     <div class="trend" id="limits-block" hidden>
-      <h2>Rate limit used</h2>
+      <h2 data-i18n="r.limitsH">Rate limit used</h2>
       <div id="limits" class="limits"></div>
       <ul id="limits-legend" class="line-legend"></ul>
     </div>
   </section>
 
   <section id="sessions-block" class="block" aria-labelledby="h-sessions">
-    <h2 id="h-sessions">Sessions</h2>
+    <h2 id="h-sessions" data-i18n="r.sessionsH">Sessions</h2>
     <div class="table-scroll" tabindex="0" role="region" aria-labelledby="h-sessions">
       <table class="data" id="sessions">
         <thead><tr>
-          <th scope="col">Project</th>
-          <th scope="col">First prompt</th>
-          <th scope="col">Started</th>
-          <th scope="col" class="num"><button type="button" class="sort" data-sort="requests">Requests</button></th>
-          <th scope="col" class="num"><button type="button" class="sort" data-sort="cost">Cost</button></th>
-          <th scope="col" class="num"><button type="button" class="sort" data-sort="peakContext">Peak context</button></th>
-          <th scope="col" class="num">Subagents</th>
-          <th scope="col">Models</th>
+          <th scope="col" data-i18n="r.project">Project</th>
+          <th scope="col" data-i18n="r.firstPrompt">First prompt</th>
+          <th scope="col" data-i18n="r.started">Started</th>
+          <th scope="col" class="num"><button type="button" class="sort" data-sort="requests" data-i18n="r.requests">Requests</button></th>
+          <th scope="col" class="num"><button type="button" class="sort" data-sort="cost" data-i18n="r.cost">Cost</button></th>
+          <th scope="col" class="num"><button type="button" class="sort" data-sort="peakContext" data-i18n="r.peak">Peak context</button></th>
+          <th scope="col" class="num" data-i18n="r.subagents">Subagents</th>
+          <th scope="col" data-i18n="r.models">Models</th>
         </tr></thead>
         <tbody></tbody>
       </table>
@@ -147,10 +151,11 @@
 
 <footer class="foot">
   <p id="foot-gen"></p>
-  <p>This file is self-contained: it loads nothing and sends nothing. Source: github.com/ardaemirokutan/tokenflame</p>
+  <p data-i18n="r.foot">This file is self-contained: it loads nothing and sends nothing. Source: github.com/ardaemirokutan/tokenflame</p>
 </footer>
 
 <div id="tip" class="tip" role="tooltip" hidden></div>
+<script type="application/json" id="tf-i18n">__TF_I18N__</script>
 <script type="application/json" id="tf-data">__TF_DATA__</script>
 <script>/*__TF_APP__*/</script>
 </body>

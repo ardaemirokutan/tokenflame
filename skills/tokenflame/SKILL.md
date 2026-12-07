@@ -31,8 +31,15 @@ node "${CLAUDE_PLUGIN_ROOT}/bin/tokenflame.js" --findings
 ## 2. Write the full report
 
 Run the same command with `--no-open` in place of `--findings`, keeping the period and project flags.
-It writes one HTML file and prints its path on the `Report:` line (default
-`~/.cache/tokenflame/report.html`). Tell the user that path. Do not try to open a browser.
+It writes one HTML file and prints its path on the `Report:` line and a `file://` link below it
+(default `~/.cache/tokenflame/report.html`). Tell the user that path.
+
+Then ask the user, in their language, whether to open the report in their browser. If they say yes,
+run the same command again with `--open` in place of `--no-open` (it opens the system's default
+browser and does not ask again). If that prints that no browser could be opened (a headless machine
+or an SSH session), give them the `file://` link to open themselves. If they say no, leave it.
+
+Add `--lang tr` when the user writes in Turkish, so the report and its findings are in Turkish.
 
 ## 3. Explain what you found
 
@@ -83,6 +90,7 @@ Offer the fix for each finding you presented, by its `id`:
 
 ## Rules
 
+- Answer in the user's language.
 - Ask before you edit any file, setting, MCP server or plugin. Show the exact change first.
 - Everything stays on this machine. Never put the findings, file paths, prompts or the report into a
   web request, an issue, a gist, a message or any tool that sends data elsewhere. If the user wants
