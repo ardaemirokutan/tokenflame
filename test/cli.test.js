@@ -124,7 +124,7 @@ test('renderSummary shows the headline, top categories and fixes without colour 
 });
 
 test('default report path is private to the user, never the shared temp directory', () => {
-  assert.equal(defaultReportPath({ XDG_CACHE_HOME: '/x/cache' }, 'linux'), '/x/cache/tokenflame/report.html');
+  assert.equal(defaultReportPath({ XDG_CACHE_HOME: '/x/cache' }, 'linux'), join('/x/cache', 'tokenflame', 'report.html'));
   const p = defaultReportPath({}, 'linux');
   assert.match(p, /\.cache[\\/]tokenflame[\\/]report\.html$/);
   assert.ok(!p.startsWith('/tmp'));
