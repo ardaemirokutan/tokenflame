@@ -34,6 +34,8 @@ test('parseWhen handles relative spans and dates', () => {
   assert.equal(parseWhen('2026-12-01', now), new Date(2026, 11, 1).getTime());
   assert.equal(parseWhen('2026-12-01', now, { end: true }), new Date(2026, 11, 2).getTime() - 1);
   assert.throws(() => parseWhen('soon', now), /Cannot read/);
+  assert.throws(() => parseWhen('2026-13-01', now), /Cannot read/, 'a date that rolls over is rejected');
+  assert.throws(() => parseWhen('2026-02-30', now, { end: true }), /Cannot read/);
 });
 
 const thread = () => ({
@@ -70,9 +72,11 @@ test('redactThreads hides everything the transcript defines, keeps product names
   assert.match(file.target, /^file-\d+\.ts$/);
   assert.equal(shell.tool, 'Bash');
   assert.match(shell.target, /^shell-\d+$/);
-  assert.match(mcp.tool, /^server-\d+$/);
+  assert.match(mcp.tool, /^label-\d+$/);
   assert.match(mcp.target, /^mcp-\d+$/);
-  assert.match(memory.tool, /^memory-\d+$/);
+  assert.match(memory.tool, /^label-\d+$/);
+  input[0].requests[0].outputs.push({ kind: 'call', tool: 'github', target: 'search_issues', chars: 5 });
+  assert.equal(redactThreads(input)[0].requests[0].outputs.at(-1).tool, redactThreads(input)[0].requests[0].added[3].tool, 'a custom tool has one placeholder on its call and its result');
   assert.ok(!out.requests[0].model.includes('acme') && !out.requests[0].model.includes('internal'), 'an unlisted model id is replaced by the public key it is priced as');
   assert.ok(sub.requests[0].model === 'claude-sonnet-5-5' || /^model-\d+$/.test(sub.requests[0].model), 'a private suffix on a known model id is dropped');
   assert.equal(out.requests[0].outputs[0].target, file.target, 'same path gives the same placeholder');

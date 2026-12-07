@@ -2,7 +2,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -76,11 +76,20 @@ export function parseWhen(text, now = Date.now(), { end = false } = {}) {
   if (span) return now - Number(span[1]) * { m: 60e3, h: 3600e3, d: 86400e3, w: 604800e3 }[span[2]];
   const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
   if (day) {
-    const t = new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3]) + (end ? 1 : 0)).getTime() - (end ? 1 : 0);
+    const [y, mo, d] = [Number(day[1]), Number(day[2]), Number(day[3])];
+    const start = new Date(2000, 0, 1);
+    start.setFullYear(y, mo - 1, d); // setFullYear takes the year literally (no 99 -> 1999)
+    // A date that rolls over (month 13, day 31 of a short month) is a typo, not another date.
+    if (start.getFullYear() === y && start.getMonth() === mo - 1 && start.getDate() === d) {
+      if (!end) return start.getTime();
+      const next = new Date(start);
+      next.setDate(d + 1);
+      return next.getTime() - 1;
+    }
+  } else {
+    const t = Date.parse(text);
     if (Number.isFinite(t)) return t;
   }
-  const t = day ? NaN : Date.parse(text);
-  if (Number.isFinite(t)) return t;
   throw new Error(`Cannot read "${text}" as a time. Use 7d, 24h, 2w or a date like 2026-12-01.`);
 }
 
@@ -96,9 +105,9 @@ export function defaultReportPath(env = process.env, platform = process.platform
 export async function writePrivate(file, text) {
   const dir = dirname(file);
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  const tmp = join(dir, `.${basename(file)}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`);
-  await writeFile(tmp, text, { mode: 0o600, flag: 'wx' });
+  const tmp = join(dir, `.tf-${process.pid}-${randomBytes(6).toString('hex')}.tmp`);
   try {
+    await writeFile(tmp, text, { mode: 0o600, flag: 'wx' });
     await rename(tmp, file);
   } catch (e) {
     await rm(tmp, { force: true });
@@ -143,7 +152,7 @@ export async function main(argv, io = { out: process.stdout, err: process.stderr
   const now = Date.now();
   let since, until;
   try {
-    since = opts.since ? parseWhen(opts.since, now) : opts.all || opts.demo ? undefined : parseWhen('7d', now);
+    since = opts.all ? undefined : opts.since ? parseWhen(opts.since, now) : opts.demo ? undefined : parseWhen('7d', now);
     until = opts.until ? parseWhen(opts.until, now, { end: true }) : opts.demo ? undefined : now;
   } catch (e) {
     io.err.write(e.message + '\n');

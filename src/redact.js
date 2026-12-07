@@ -46,7 +46,8 @@ function makeNumberer() {
  */
 export function redactThreads(threads) {
   const num = makeNumberer();
-  const label = (kind, text) => (!text || PUBLIC_LABELS.has(text) ? text : num(kind, text));
+  // One numbering for every label, so a custom tool reads the same on its call and on its result.
+  const label = (text) => (!text || PUBLIC_LABELS.has(text) ? text : num('label', text));
   const target = (cat, tool, text) => {
     if (!text) return text;
     if (cat === 'file' || FILE_TOOLS.test(tool ?? '')) {
@@ -75,14 +76,14 @@ export function redactThreads(threads) {
       model: model(r.model),
       turnTitle: r.turnTitle === undefined ? undefined : '',
       added: r.added.map((it) => {
-        const out = { ...it, tool: label(it.cat === 'mcp' ? 'server' : it.cat, it.tool), target: target(it.cat, it.tool, it.target) };
+        const out = { ...it, tool: label(it.tool), target: target(it.cat, it.tool, it.target) };
         delete out.sig; // derived from the content; the engine has not run yet, so keep an opaque stand-in
         if (it.sig) out.sig = num('sig', it.sig);
         return out;
       }),
       outputs: r.outputs.map((o) => ({
         ...o,
-        ...(o.tool === undefined ? {} : { tool: label('tool', o.tool) }),
+        ...(o.tool === undefined ? {} : { tool: label(o.tool) }),
         ...(o.target ? { target: target('call', o.tool, o.target) } : {}),
       })),
     })),
