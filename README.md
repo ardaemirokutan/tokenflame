@@ -126,6 +126,7 @@ tokenflame [options]
   --out <file>        Where to write the HTML report (default: ~/.cache/tokenflame/report.html)
   --no-open           Do not open the report in the browser
   --json              Print the report data as JSON instead of writing HTML
+  --findings          Print only totals and findings as JSON (small; made for scripts and agents)
   --redact            Replace file paths, commands and prompt text with placeholders
   --demo              Run on the bundled synthetic data
   --claude-dir <dir>  Claude Code projects directory

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseArgs, parseWhen, defaultReportPath, writePrivate } from '../src/cli.js';
+import { main, parseArgs, parseWhen, defaultReportPath, writePrivate } from '../src/cli.js';
 import { mkdtemp, readFile, stat, symlink, writeFile, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -157,4 +157,14 @@ test('redaction never changes what a request costs: a model is replaced by the k
     const before = priceFor(id), after = priceFor(redacted);
     for (const k of ['input', 'output', 'cacheRead', 'cacheWrite5m', 'cacheWrite1h']) assert.equal(after[k], before[k], `${id} ${k}`);
   }
+});
+
+test('--findings prints a small JSON with totals and findings, no trees', async () => {
+  let out = '';
+  const io = { out: { write: (s) => (out += s) }, err: { write: () => {} } };
+  assert.equal(await main(['--demo', '--findings'], io), 0);
+  const data = JSON.parse(out);
+  assert.deepEqual(Object.keys(data).sort(), ['cats', 'insights', 'meta', 'totals', 'warnings']);
+  assert.ok(data.insights.length >= 4 && data.totals.cost > 0);
+  assert.ok(out.length < 40000, `findings output stays small (${out.length} bytes)`);
 });

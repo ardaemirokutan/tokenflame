@@ -21,6 +21,7 @@ Options
   --out <file>        Where to write the HTML report (default: ~/.cache/tokenflame/report.html)
   --no-open           Do not open the report in the browser
   --json              Print the report data as JSON instead of writing HTML
+  --findings          Print only totals and findings as JSON (small; made for scripts and agents)
   --redact            Replace file paths, commands, prompt text and custom names with placeholders
   --demo              Run on the bundled synthetic data
   --claude-dir <dir>  Claude Code projects directory (default: ~/.claude/projects)
@@ -32,7 +33,7 @@ Everything runs locally. tokenflame reads transcript files and writes one HTML f
 It never sends anything anywhere.`;
 
 const VALUE_FLAGS = new Set(['since', 'until', 'project', 'agent', 'out', 'claude-dir', 'codex-dir']);
-const BOOL_FLAGS = new Set(['all', 'no-open', 'json', 'redact', 'demo', 'help', 'version']);
+const BOOL_FLAGS = new Set(['all', 'no-open', 'json', 'findings', 'redact', 'demo', 'help', 'version']);
 
 /** Parse argv into an options object. Throws an Error with a user-facing message on bad input. */
 export function parseArgs(argv) {
@@ -209,6 +210,11 @@ export async function main(argv, io = { out: process.stdout, err: process.stderr
   });
   data.warnings = notes;
 
+  if (opts.findings) {
+    const { meta, totals, insights, cats } = data;
+    io.out.write(JSON.stringify({ meta, totals, insights, cats, warnings: data.warnings }) + '\n');
+    return 0;
+  }
   if (opts.json) {
     io.out.write(JSON.stringify(data) + '\n');
     return 0;
