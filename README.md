@@ -24,6 +24,23 @@ disk, writes one HTML file and opens it. Nothing leaves your machine.
 No transcripts on this computer? `npx github:ardaemirokutan/tokenflame --demo` builds the report
 from bundled synthetic data, or open the [live demo](https://ardaemirokutan.github.io/tokenflame/).
 
+## Use it from inside Claude Code
+
+This repository is also a Claude Code plugin. Install it from your shell:
+
+```
+claude plugin marketplace add ardaemirokutan/tokenflame
+claude plugin install tokenflame@tokenflame
+```
+
+Inside a session, the same two commands start with `/plugin` instead of `claude plugin`.
+
+The plugin adds one skill: ask "why did my limit run out?" or type `/tokenflame:tokenflame`, and
+Claude runs tokenflame on your transcripts, explains the biggest costs in plain language and offers
+fixes, asking before it changes anything. Claude reads the findings summary (totals and the ranked
+list), so that summary becomes part of your conversation; the tool itself still makes no network
+requests.
+
 ## Why a flame graph of context
 
 An agent re-sends its whole conversation with every request. So a file it read once is not paid

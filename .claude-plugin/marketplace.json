@@ -1,0 +1,15 @@
+{
+  "name": "tokenflame",
+  "description": "tokenflame as a Claude Code plugin: a flame graph of where your AI coding agent's tokens went.",
+  "owner": {
+    "name": "ardaemirokutan",
+    "url": "https://github.com/ardaemirokutan"
+  },
+  "plugins": [
+    {
+      "name": "tokenflame",
+      "source": "./",
+      "description": "Ask why your limit ran out. Claude runs tokenflame locally, explains where the tokens went and offers fixes."
+    }
+  ]
+}
