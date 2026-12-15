@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildDemoClaude, writeDemoClaude } from '../scripts/make-demo-data.js';
+import { analyze } from '../src/engine.js';
 import { parseClaude } from '../src/parsers/claude.js';
 
 const FIX = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'claude');
@@ -185,6 +186,46 @@ test('a resumed session that repeats earlier lines counts every API call once', 
   assert.equal(threads.length, 1);
   assert.equal(threads[0].sessionId, '55555555-5555-4555-8555-555555555555');
   assert.deepEqual(threads[0].requests.map((r) => r.turn), [0, 1, 2]);
+});
+
+test('a forked session keeps its inherited history as context without billing it twice', async () => {
+  const S = '88888888-8888-4888-8888-888888888888';
+  const line = (o) => JSON.stringify({ cwd: '/home/dev/acme-shop', ...o });
+  const user = (ts, sessionId, content) => line({ type: 'user', timestamp: ts, sessionId, message: { role: 'user', content } });
+  const reply = (ts, sessionId, id, content, [input, write, read, output]) =>
+    line({ type: 'assistant', timestamp: ts, sessionId, message: { id, model: 'claude-opus-5-5', role: 'assistant', content, usage: { input_tokens: input, cache_creation_input_tokens: write, cache_read_input_tokens: read, output_tokens: output } } });
+  const shared = [
+    user('2026-12-05T10:00:00.000Z', S, 'Fix the rounding in the cart'),
+    reply('2026-12-05T10:00:04.000Z', S, 'msg_f1', [{ type: 'tool_use', id: 'toolu_f1', name: 'Read', input: { file_path: '/home/dev/acme-shop/src/cart/totals.ts' } }], [5, 10000, 0, 50]),
+    user('2026-12-05T10:00:05.000Z', S, [{ type: 'tool_result', tool_use_id: 'toolu_f1', content: 'x'.repeat(35000) }]),
+    reply('2026-12-05T10:00:09.000Z', S, 'msg_f2', [{ type: 'text', text: 'Found it.' }], [5, 10050, 10005, 20]),
+  ];
+  const branch = (sessionId, min, id) => [
+    ...shared,
+    user(`2026-12-05T10:0${min}:00.000Z`, sessionId, 'Go on'),
+    reply(`2026-12-05T10:0${min}:05.000Z`, sessionId, id, [{ type: 'text', text: 'Done.' }], [5, 40, 20060, 10]),
+  ];
+  const root = await mkdtemp(join(tmpdir(), 'tokenflame-fork-'));
+  try {
+    const dir = join(root, 'projects', '-home-dev-acme-shop');
+    await mkdir(dir, { recursive: true });
+    const A = '99999999-9999-4999-8999-999999999991';
+    const B = '99999999-9999-4999-8999-999999999992';
+    await writeFile(join(dir, `${A}.jsonl`), branch(A, 5, 'msg_a3').join('\n') + '\n');
+    await writeFile(join(dir, `${B}.jsonl`), branch(B, 2, 'msg_b3').join('\n') + '\n');
+    const { threads, stats } = await parseClaude({ dir: join(root, 'projects') });
+    assert.equal(stats.requests, 4); // msg_f1, msg_f2 once, plus one request per branch
+    const a = analyze(threads, {});
+    assert.equal(a.totals.requests, 4);
+    const [ta, tb] = [A, B].map((s) => a.threads.find((t) => t.sessionId === s));
+    assert.equal(tb.requests, 1);
+    // The fork starts with the shared history in its context: same baseline, and the file read rides along.
+    assert.ok(Math.abs(tb.baselineTokens - ta.baselineTokens) < 1, `fork baseline ${tb.baselineTokens} vs ${ta.baselineTokens}`);
+    const fileCost = a.items.filter((it) => it.sessionId === tb.sessionId && it.cat === 'file').reduce((s, it) => s + it.cost, 0);
+    assert.ok(fileCost > 0.4 * tb.cost, `file share ${fileCost} of ${tb.cost}`);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test('the default directory honours CLAUDE_CONFIG_DIR, including a comma separated list', async () => {

@@ -99,6 +99,7 @@ function addKinds(into, fresh, carry, rebuild, output) {
  * @param {number} [opts.cpt]         Chars per token for unmeasured items (default 3.5).
  * @param {number} [opts.since]       Count only requests with ts >= since (epoch ms).
  * @param {number} [opts.until]       Count only requests with ts <= until.
+ *   Requests marked `inherited` are never counted; like requests outside the window they only update the context.
  * @param {number} [opts.staleAfter]  Requests after which carry counts as stale (default 100).
  * @param {function} [opts.onRequest] Test hook, called per request with
  *   (thread, index, { counted, promptTokens, ctxTokens, cost }).
@@ -364,7 +365,7 @@ export function analyze(threads, opts = {}) {
       const u = req.usage;
       const T = promptOf(u);
       const added = req.added ?? [];
-      counted = req.ts >= since && req.ts <= until;
+      counted = !req.inherited && req.ts >= since && req.ts <= until;
       if (counted && !(mk = byModel.get(req.model))) {
         byModel.set(req.model, (mk = { cost: 0, kinds: new Float64Array(NCAT * 4), tok: new Float64Array(NCAT), n: new Float64Array(NCAT) }));
       }
