@@ -53,6 +53,9 @@ Subagents have their own context and their own baseline, so they are separate th
  * @property {OutPart[]} outputs What the model produced in this request.
  * @property {boolean} [compacted] True when an explicit compaction boundary precedes this request.
  * @property {Limit} [limit]   Rate-limit snapshot logged with this request (Codex only today).
+ * @property {boolean} [inherited] True when this API call is billed in another thread that shares
+ *                             the history (a fork or a resumed copy). The engine walks it to know
+ *                             the context but never counts it.
  */
 
 /**
@@ -99,6 +102,9 @@ Parser rules:
 
 - Stream files line by line. Never keep message contents, only lengths, signatures and short labels.
 - Tolerate unknown line types and unknown fields. A bad line is counted and skipped, never fatal.
+- A thread that repeats requests of another (fork, resume) keeps them, marked `inherited`, so its
+  context is complete. The thread that reaches furthest bills them. A thread with nothing but
+  inherited requests is dropped.
 - One `Request` per API call. Claude Code writes one JSONL line per content block, all sharing
   `message.id` and repeating the same `usage`; merge them. Skip synthetic messages with zero usage.
 - Parse a thread completely even when only part of it is inside the requested time window.
@@ -181,7 +187,7 @@ entries, else 300 s); otherwise `prefix-change`. `extraCost` = rebuilt tokens x 
 read price).
 
 **Time window.** `opts.since` / `opts.until` restrict which requests are *counted*. Requests
-outside the window still update `ctx`.
+outside the window still update `ctx`. So do `inherited` requests, which are never counted.
 
 Everything derived from positions and deltas is a model of what the API did, not a statement
 from the API. The totals per request (tokens and cost by price class) are exact; the split of

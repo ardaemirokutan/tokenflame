@@ -420,16 +420,16 @@ export async function parseCodex({ dir, since, until, project } = {}) {
   }
 
   // A copied or resumed rollout repeats responses that are already billed. As in the Claude parser the
-  // thread that reaches furthest keeps them, so a response of a session counts once. When two end at
-  // the same time the longer history does: a plain resume stays one thread.
-  // shortcut: a fork is then left without its history, see the same note in claude.js.
+  // thread that reaches furthest bills them and the other copies keep them as `inherited` (context
+  // only), so a response of a session counts once. When two end at the same time the longer history
+  // does: a plain resume stays one thread.
   const seen = new Set();
   for (const t of [...threads].sort((a, b) => b.requests.at(-1).ts - a.requests.at(-1).ts || b.requests.length - a.requests.length)) {
-    t.requests = t.requests.filter((r) => {
+    t.requests = t.requests.map((r) => {
       const key = tally.ids.has(r) && JSON.stringify([t.sessionId, tally.ids.get(r)]); // a pair, so no two can collide
-      return !key || (!seen.has(key) && seen.add(key));
+      return !key || (!seen.has(key) && seen.add(key)) ? r : { ...r, inherited: true };
     });
-    stats.requests += t.requests.length;
+    stats.requests += t.requests.filter((r) => !r.inherited).length;
   }
 
   if (noUsageFiles) warnings.push(`codex: ${noUsageFiles} of ${stats.files} session files have no token usage and were skipped`);
@@ -441,5 +441,5 @@ export async function parseCodex({ dir, since, until, project } = {}) {
     warnings.push(`codex: ${total} records of unknown type were skipped (${[...tally.unknown.keys()].sort().slice(0, 8).join(', ')})`);
   }
   if (unreadable) warnings.push(`codex: ${unreadable} session files could not be read`);
-  return { threads: threads.filter((t) => t.requests.length), warnings, stats };
+  return { threads: threads.filter((t) => t.requests.some((r) => !r.inherited)), warnings, stats };
 }

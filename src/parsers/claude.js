@@ -354,11 +354,9 @@ export async function parseClaude({ dir, since, project } = {}) {
   if (stats.badLines) warnings.push(`Claude Code: ${stats.badLines} unreadable lines skipped`);
   if (unreadable) warnings.push(`Claude Code: ${unreadable} transcript files could not be read`);
 
-  // A resumed session repeats its history in a new file. The thread that reaches furthest keeps the
-  // shared requests, so a plain resume collapses into one complete thread and each API call counts once.
-  // shortcut: a fork (two files continuing differently) leaves one of them without its history, which
-  // the engine then books as baseline; keeping the shared prefix for context needs a Request the engine
-  // walks but does not bill (a contract change), worth it if forks turn out to be common.
+  // A resumed session repeats its history in a new file. The thread that reaches furthest bills the
+  // shared requests; the other copies keep them as `inherited` (context only), so a fork starts with
+  // its history and a plain resume, whose old file has nothing of its own, collapses into one thread.
   g.threads.sort((a, b) => b.requests.at(-1).ts - a.requests.at(-1).ts);
   const seen = new Set();
   const needle = project ? String(project).toLowerCase() : '';
@@ -366,9 +364,10 @@ export async function parseClaude({ dir, since, project } = {}) {
   for (const t of g.threads) {
     const proj = t.proj.cwd || t.proj.firstCwd || t.proj.enc.replace(/-/g, '/');
     if (needle && !proj.toLowerCase().includes(needle)) continue; // before its ids are marked: an excluded copy must not claim them
-    const requests = t.requests.filter((_, i) => !t.ids[i] || (!seen.has(t.ids[i]) && seen.add(t.ids[i])));
-    if (!requests.length) continue;
-    stats.requests += requests.length;
+    const requests = t.requests.map((r, i) => (!t.ids[i] || (!seen.has(t.ids[i]) && seen.add(t.ids[i])) ? r : { ...r, inherited: true }));
+    const own = requests.filter((r) => !r.inherited).length;
+    if (!own) continue;
+    stats.requests += own;
     threads.push({
       source: 'claude',
       project: proj,
